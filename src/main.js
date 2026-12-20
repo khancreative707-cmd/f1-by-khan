@@ -127,9 +127,9 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   let rtColor = null, rtMask = null, rtLoupe = null;
   let rtFluidA = null, rtFluidB = null, rtDiv = null, rtPA = null, rtPB = null;
   let W = 2, H = 2, K = 1, baseDpr = Math.min(window.devicePixelRatio || 1, isLowEnd ? 1.5 : 2.0), scale = 1;
-  const FLUID_BASE_H = isLowEnd ? 128 : 180;
+  const FLUID_BASE_H = isLowEnd ? 128 : 168;
   let FLUID_W = FLUID_BASE_H, FLUID_H = FLUID_BASE_H;
-  const JACOBI_ITERS = hasFloatRT ? (isLowEnd ? 2 : 4) : 0;
+  const JACOBI_ITERS = hasFloatRT ? (isLowEnd ? 2 : 3) : 0;
 
   function makeRT(w, h, samplesCount) {
     return new THREE.WebGLRenderTarget(w, h, {
@@ -195,29 +195,71 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     detailChip.classList.add('show');
   }
 
-  /* ---------- moods ---------- */
+  /* ---------- moods with deliberate 520 ms crossfade ---------- */
   let currentMood = MOODS[params.get('mood')] ? params.get('mood') : 'studio';
-  function applyMood(name) {
+  let moodFrom = null, moodTo = null, moodStartMs = 0, moodEnvSwapped = false, moodPulse = 0;
+  const tmpColA = new THREE.Color(), tmpColB = new THREE.Color();
+  const cloneMoodState = (m) => ({
+    w: [...m.w], bgBase: [...m.bgBase], bgTop: [...m.bgTop], bgPool: [...m.bgPool], bgEdge: [...m.bgEdge],
+    smoke: [...m.smoke], hair: [...m.hair],
+    keyColor: new THREE.Color(m.keyColor), keyInt: m.keyInt, keyPos: [...m.keyPos],
+    fillColor: new THREE.Color(m.fillColor), fillInt: m.fillInt, fillPos: [...m.fillPos],
+    wireColor: new THREE.Color(m.wireColor), wireEmissive: new THREE.Color(m.wireEmissive), wireEmInt: m.wireEmInt,
+    shackleColor: new THREE.Color(m.shackleColor), shackleEmissive: new THREE.Color(m.shackleEmissive), shackleEmInt: m.shackleEmInt,
+    floorShadowAlpha: m.floorShadowAlpha, wallShadowAlpha: m.wallShadowAlpha
+  });
+  let moodState = cloneMoodState(MOODS[currentMood]);
+  function applyMoodState(s, targetName) {
+    key.color.copy(s.keyColor); key.intensity = s.keyInt;
+    key.position.set(s.keyPos[0], s.keyPos[1], s.keyPos[2]);
+    fill.color.copy(s.fillColor); fill.intensity = s.fillInt;
+    fill.position.set(s.fillPos[0], s.fillPos[1], s.fillPos[2]);
+    fx.uniforms.uMoodW.value.set(s.w[0], s.w[1], s.w[2]);
+    fx.uniforms.uBgBase.value.setRGB(s.bgBase[0], s.bgBase[1], s.bgBase[2]);
+    fx.uniforms.uBgTop.value.setRGB(s.bgTop[0], s.bgTop[1], s.bgTop[2]);
+    fx.uniforms.uBgPool.value.setRGB(s.bgPool[0], s.bgPool[1], s.bgPool[2]);
+    fx.uniforms.uBgEdge.value.setRGB(s.bgEdge[0], s.bgEdge[1], s.bgEdge[2]);
+    fx.uniforms.uSmoke.value.setRGB(s.smoke[0], s.smoke[1], s.smoke[2]);
+    fx.uniforms.uHair.value.setRGB(s.hair[0], s.hair[1], s.hair[2]);
+    wireCtrl.wireMat.color.copy(s.wireColor);
+    wireCtrl.wireMat.emissive.copy(s.wireEmissive);
+    wireCtrl.wireMat.emissiveIntensity = s.wireEmInt;
+    wireCtrl.wireMat.roughness = s.wireEmInt > 0.05 ? 0.19 : 0.24;
+    wireCtrl.shackleMat.color.copy(s.shackleColor);
+    wireCtrl.shackleMat.emissive.copy(s.shackleEmissive);
+    wireCtrl.shackleMat.emissiveIntensity = s.shackleEmInt;
+    shadowRig.setAlphas(s.floorShadowAlpha, s.wallShadowAlpha);
+    if (targetName) fx.uniforms.uMood.value = targetName === 'carbon' ? 1 : (targetName === 'tunnel' ? 2 : 0);
+  }
+  function lerpArr3(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
+  function applyMood(name, instant) {
     if (!MOODS[name]) name = 'studio';
+    const changed = name !== currentMood;
     currentMood = name;
     document.documentElement.setAttribute('data-mood', name);
-    const m = MOODS[name];
-    scene.environment = envMgr.getEnv(name);
-    key.color.setHex(m.keyColor); key.intensity = m.keyInt;
-    fill.color.setHex(m.fillColor); fill.intensity = m.fillInt;
-    fx.uniforms.uMood.value = name === 'carbon' ? 1 : (name === 'tunnel' ? 2 : 0);
-    fx.uniforms.uBgBase.value.setRGB(m.bgBase[0], m.bgBase[1], m.bgBase[2]);
-    fx.uniforms.uBgTop.value.setRGB(m.bgTop[0], m.bgTop[1], m.bgTop[2]);
-    fx.uniforms.uSmoke.value.setRGB(m.smoke[0], m.smoke[1], m.smoke[2]);
-    fx.uniforms.uHair.value.setRGB(m.hair[0], m.hair[1], m.hair[2]);
-    wireCtrl.setMood(m);
-    shadowRig.setMood(m);
     document.querySelectorAll('[data-mood-btn]').forEach((b) => {
       const on = b.getAttribute('data-mood-btn') === name;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
     });
-    if (window.__ready) shadowRig.update(camera, currentAng, pendX, pendZ, dropY, true);
+    const m = MOODS[name];
+    if (instant || !changed || reduce) {
+      moodFrom = moodTo = null; moodPulse = 0; fx.uniforms.uMoodPulse.value = 0;
+      moodState = cloneMoodState(m);
+      scene.environment = envMgr.getEnv(name);
+      shadowRig.setMood(m);
+      applyMoodState(moodState, name);
+      if (window.__ready) shadowRig.update(camera, currentAng, pendX, pendZ, dropY, true);
+      return;
+    }
+    moodFrom = cloneMoodState(moodState);
+    moodTo = cloneMoodState(m);
+    moodStartMs = performance.now();
+    moodEnvSwapped = false;
+    moodPulse = 0.002;
+    // Clear previous wake smoothly so new mode starts clean
+    ptrEnergy = 0; fluidWakeFrames = Math.min(fluidWakeFrames, 24);
+    kickFrame();
   }
 
   /* ---------- surface-safe paint-finish switcher (600 ms lerp, never recolours baked livery) ---------- */
@@ -435,8 +477,8 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   }
 
   function updateHud(S, angleDeg, boxMix, modeLabel) {
-    const sw = W / K, sh = 900, pad = 6;
-    const boxOp = S.box * (boxMix === undefined ? 1 : boxMix);
+    const sw = W / K, sh = 900, pad = 12;
+    const boxOp = S.box * (boxMix === undefined ? 1 : boxMix) * 0.68;
     if (boxOp < 0.005) {
       if (!hudWasHidden) {
         hudBox.style.opacity = '0'; hudRead.style.opacity = '0';
@@ -448,9 +490,9 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     const l = (bb.x0 - pad) / sw * 100, tp = (bb.y0 - pad) / sh * 100;
     const w = (bb.x1 - bb.x0 + pad * 2) / sw * 100, h = (bb.y1 - bb.y0 + pad * 2) / sh * 100;
     hudBox.style.cssText = `left:${l}%;top:${tp}%;width:${w}%;height:${h}%;opacity:${boxOp}`;
-    hudRead.style.left = Math.max(10, l - 1.5) + '%';
+    hudRead.style.left = Math.max(10, l - 2.4) + '%';
     hudRead.style.top = (tp + h * (S.phaseB ? 0.56 : 0.30)) + '%';
-    hudRead.style.opacity = boxOp > 0.5 ? 1 : 0;
+    hudRead.style.opacity = boxOp > 0.3 ? 0.85 : 0;
     const fn = activeFinish.label.toUpperCase();
     const txt = S.phaseB
       ? `${modeLabel} · ${fn}\nFRAME ${msEma.toFixed(1)} MS\nANGLE ${angleDeg} DEG`
@@ -507,7 +549,11 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       frameRunning = true; lastFrame = performance.now(); requestAnimationFrame(frame);
     }
   }
-  function markInteract() { hasInteracted = true; lastInteract = nowSec(); kickFrame(); }
+  function markInteract() {
+    hasInteracted = true; lastInteract = nowSec();
+    stage.classList.add('interacted');
+    kickFrame();
+  }
   function stageUv(e) {
     const r = stage.getBoundingClientRect();
     return {
@@ -568,7 +614,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     if (e.target.closest('.ctrl-bar, .finish-bar, .beat-cta')) return;
     const pt = stageUv(e); dragging = true; lastX = e.clientX; lastY = e.clientY; vel = 0;
     ptrInside = true; ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
-    ptrEnergy = Math.max(ptrEnergy, 0.36);
+    ptrEnergy = 0;
     if (dropActive) { dropActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
     stage.classList.add('dragging'); try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     markInteract();
@@ -581,11 +627,11 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     ptrVelX = clamp(ptrVelX * 0.45 + du * 18.0, -1, 1);
     ptrVelY = clamp(ptrVelY * 0.45 + dv * 18.0, -1, 1);
     const spd = Math.hypot(du, dv);
-    if (spd > 0.0005 && !dropActive) {
-      ptrEnergy = Math.min(1, Math.max(ptrEnergy, 0.35 + spd * 14));
-      fluidWakeFrames = 140;
-      if (!dragging && Math.abs(pt.u - 0.5) < clamp(0.26 * (H / W), 0.10, 0.32)) {
-        pendXVel += clamp(du * 0.55, -0.04, 0.04); pendZVel += clamp(-dv * 0.20, -0.015, 0.015);
+    if (spd > 0.0004 && !dropActive && !dragging) {
+      ptrEnergy = Math.min(1, Math.max(ptrEnergy, 0.52 + spd * 18));
+      fluidWakeFrames = 160;
+      if (Math.abs(pt.u - 0.5) < clamp(0.26 * (H / W), 0.10, 0.32)) {
+        pendXVel += clamp(du * 0.45, -0.035, 0.035); pendZVel += clamp(-dv * 0.16, -0.012, 0.012);
       }
     }
     if (!e.target.closest('.ctrl-bar, .finish-bar, .beat-cta')) markInteract();
@@ -742,6 +788,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     u.uIntro.value = introVal; u.uGA.value = gaVal; u.uGB.value = S.gb * fm;
     u.uScan.value = fm > 0.02 ? S.scan : -1; u.uDots.value = S.dots * fm; u.uSeed.value = S.seed;
     u.uLoupe.value.set(ptrX, ptrY, loupeMix);
+    u.uMoodPulse.value = moodPulse;
     renderer.render(quadScene, fsCam);
 
     const deg = ('000' + (Math.abs(Math.round(ang * 180 / PI)) % 360)).slice(-3);
@@ -756,6 +803,47 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     const now = performance.now(), dtm = now - lastFrame; lastFrame = now;
     const dt = clamp(dtm / 1000, 0.001, 0.05);
     if (dtm > 0 && dtm < 200) { msEma += (dtm - msEma) * 0.08; fpsEma = 1000 / msEma; }
+
+    // 520 ms deliberate mood crossfade (colors, lights, rim positions, cables, shadows & horizontal veil)
+    if (moodFrom && moodTo) {
+      const mp = clamp((now - moodStartMs) / 520, 0, 1);
+      const me = sm(0, 1, mp);
+      moodState.w = lerpArr3(moodFrom.w, moodTo.w, me);
+      moodState.bgBase = lerpArr3(moodFrom.bgBase, moodTo.bgBase, me);
+      moodState.bgTop = lerpArr3(moodFrom.bgTop, moodTo.bgTop, me);
+      moodState.bgPool = lerpArr3(moodFrom.bgPool, moodTo.bgPool, me);
+      moodState.bgEdge = lerpArr3(moodFrom.bgEdge, moodTo.bgEdge, me);
+      moodState.smoke = lerpArr3(moodFrom.smoke, moodTo.smoke, me);
+      moodState.hair = lerpArr3(moodFrom.hair, moodTo.hair, me);
+      tmpColA.copy(moodFrom.keyColor); tmpColB.copy(moodTo.keyColor); moodState.keyColor.lerpColors(tmpColA, tmpColB, me);
+      moodState.keyInt = lerp(moodFrom.keyInt, moodTo.keyInt, me);
+      moodState.keyPos = lerpArr3(moodFrom.keyPos, moodTo.keyPos, me);
+      tmpColA.copy(moodFrom.fillColor); tmpColB.copy(moodTo.fillColor); moodState.fillColor.lerpColors(tmpColA, tmpColB, me);
+      moodState.fillInt = lerp(moodFrom.fillInt, moodTo.fillInt, me);
+      moodState.fillPos = lerpArr3(moodFrom.fillPos, moodTo.fillPos, me);
+      tmpColA.copy(moodFrom.wireColor); tmpColB.copy(moodTo.wireColor); moodState.wireColor.lerpColors(tmpColA, tmpColB, me);
+      tmpColA.copy(moodFrom.wireEmissive); tmpColB.copy(moodTo.wireEmissive); moodState.wireEmissive.lerpColors(tmpColA, tmpColB, me);
+      moodState.wireEmInt = lerp(moodFrom.wireEmInt, moodTo.wireEmInt, me);
+      tmpColA.copy(moodFrom.shackleColor); tmpColB.copy(moodTo.shackleColor); moodState.shackleColor.lerpColors(tmpColA, tmpColB, me);
+      tmpColA.copy(moodFrom.shackleEmissive); tmpColB.copy(moodTo.shackleEmissive); moodState.shackleEmissive.lerpColors(tmpColA, tmpColB, me);
+      moodState.shackleEmInt = lerp(moodFrom.shackleEmInt, moodTo.shackleEmInt, me);
+      moodState.floorShadowAlpha = lerp(moodFrom.floorShadowAlpha, moodTo.floorShadowAlpha, me);
+      moodState.wallShadowAlpha = lerp(moodFrom.wallShadowAlpha, moodTo.wallShadowAlpha, me);
+      moodPulse = mp;
+      if (!moodEnvSwapped && mp >= 0.38) {
+        moodEnvSwapped = true;
+        scene.environment = envMgr.getEnv(currentMood);
+        applyMoodState(moodState, currentMood);
+        shadowRig.update(camera, currentAng, pendX, pendZ, dropY, true);
+      } else {
+        applyMoodState(moodState, null);
+      }
+      if (mp >= 1) {
+        moodFrom = moodTo = null; moodPulse = 0; fx.uniforms.uMoodPulse.value = 0;
+        shadowRig.setMood(MOODS[currentMood]);
+        shadowRig.update(camera, currentAng, pendX, pendZ, dropY, true);
+      }
+    }
 
     // 600 ms smooth finish lerp
     if (finishFrom && finishTo) {
@@ -811,7 +899,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       inCloseUp = targetCamD < 7.5;
       if (inCloseUp && !fullReady && !overrideFile) showChip('Loading detail…');
       else if (!fullLoading) showChip('');
-      const targetRate = (fixedT === null && isIdle && !dropActive && scrollBlend < 0.1) ? 1 : 0;
+      const targetRate = (fixedT === null && !reduce && isIdle && !dropActive && scrollBlend < 0.1) ? 1 : 0;
       loopRate += (targetRate - loopRate) * (1 - Math.exp(-(targetRate > loopRate ? 1.4 : 6.0) * dt));
       if (loopRate < 0.001) loopRate = 0;
       if (fixedT === null) loopT = (loopT + dt * loopRate) % 4;
@@ -868,7 +956,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     else if (msEma < 20 && scale < 1.0) { fastFrames++; slowFrames = 0; if (fastFrames > 60) { scale = Math.min(1.0, scale + 0.06); fastFrames = 0; resize(); } }
     else { slowFrames = 0; fastFrames = 0; }
 
-    const keepGoing = fixedT === null || dragging || dropActive || scrollingActive || loupeMix > 0.004 || swapGlitch > 0 || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
+    const keepGoing = fixedT === null || dragging || dropActive || scrollingActive || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
     if (keepGoing) requestAnimationFrame(frame); else frameRunning = false;
   }
 
@@ -928,7 +1016,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
 
   /* ---------- boot: Poster -> Proxy -> Crossfade -> Idle Full Stream ---------- */
   resize();
-  applyMood(currentMood);
+  applyMood(currentMood, true);
   try {
     const startUrl = overrideFile || MANIFEST.proxy;
     const proxyRoot = await loadGLB(startUrl);

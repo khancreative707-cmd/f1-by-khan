@@ -415,13 +415,23 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     }
   }
 
+  function syncStageVisibility() {
+    const r = stage.getBoundingClientRect();
+    const vis = r.bottom > 2 && r.top < window.innerHeight - 2;
+    if (vis && !stageInView) { stageInView = true; kickFrame(); }
+    else if (!vis && stageInView) { stageInView = false; frameRunning = false; }
+  }
   let lenis = null;
   if (!reduce && fixedT === null) {
     import('https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.mjs').then(({ default: Lenis }) => {
       lenis = new Lenis({ smoothWheel: true, syncTouch: false, lerp: 0.095 });
-      lenis.on('scroll', () => { scrollProgress = getScrollProgress(); kickFrame(); });
+      const onScroll = () => { scrollProgress = getScrollProgress(); syncStageVisibility(); kickFrame(); };
+      lenis.on('scroll', onScroll);
+      // Dedicated tiny rAF loop so Lenis NEVER deadlocks when the sticky 3D stage scrolls out of view!
+      const lenisLoop = (ts) => { lenis.raf(ts); requestAnimationFrame(lenisLoop); };
+      requestAnimationFrame(lenisLoop);
     }).catch(() => {});
-    window.addEventListener('scroll', () => { scrollProgress = getScrollProgress(); kickFrame(); }, { passive: true });
+    window.addEventListener('scroll', () => { scrollProgress = getScrollProgress(); syncStageVisibility(); kickFrame(); }, { passive: true });
   }
 
   /* ---------- resize ---------- */
@@ -575,7 +585,11 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     if (name === 'reset') {
       activeView = null; targetOffset = 0; vel = 0;
       targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
-      setViewBtn(null); if (!skipIdleMark) markInteract(); return;
+      setViewBtn(null);
+      if (window.scrollY > 4) {
+        if (lenis) lenis.scrollTo(0); else window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      if (!skipIdleMark) markInteract(); return;
     }
     const v = VIEW_PRESETS[name]; if (!v) return;
     activeView = name; targetOffset = v.angle - baseLoopAng; vel = 0;
@@ -799,7 +813,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
 
   function frame(rafTs) {
     if (!pageVisible || !stageInView || contextLost) { frameRunning = false; return; }
-    if (lenis) lenis.raf(rafTs || performance.now());
+    void rafTs;
     const now = performance.now(), dtm = now - lastFrame; lastFrame = now;
     const dt = clamp(dtm / 1000, 0.001, 0.05);
     if (dtm > 0 && dtm < 200) { msEma += (dtm - msEma) * 0.08; fpsEma = 1000 / msEma; }

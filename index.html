@@ -52,20 +52,28 @@
         <span class="finish-label" id="finishLabel">Gloss</span>
       </div>
       <nav class="ctrl-bar" aria-label="Studio controls">
-        <button type="button" data-view-btn="side" aria-pressed="false">Side</button>
-        <button type="button" data-view-btn="34" aria-pressed="false">3/4</button>
-        <button type="button" data-view-btn="roof" aria-pressed="false">Roof</button>
-        <button type="button" data-view-btn="nose" aria-pressed="false">Nose</button>
-        <button type="button" data-view-btn="reset" aria-pressed="false">Reset</button>
-        <span class="ctrl-sep" aria-hidden="true"></span>
-        <button type="button" data-mood-btn="studio" class="active" aria-pressed="true">Studio</button>
-        <button type="button" data-mood-btn="carbon" aria-pressed="false">Carbon</button>
-        <button type="button" data-mood-btn="tunnel" aria-pressed="false">Tunnel</button>
-        <span class="ctrl-sep" aria-hidden="true"></span>
-        <button type="button" id="btnZoomOut" aria-label="Zoom out">&minus;</button>
-        <button type="button" id="btnZoomIn" aria-label="Zoom in">+</button>
-        <button type="button" id="btnLoupe" aria-pressed="false" title="Hold Space or toggle">Loupe</button>
-        <button type="button" id="btnReplay" title="Replay drop-in">Replay</button>
+        <button type="button" class="dock-home" id="btnHome" data-view-btn="reset" aria-label="Reset view and scroll to top" title="Reset &amp; top">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6 1.5V7.5M10 1.5V7.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            <path d="M4.2 11.2C4.2 9.1 5.9 7.6 8 7.6C10.1 7.6 11.8 9.1 11.8 11.2L10.4 13.8H5.6L4.2 11.2Z" fill="currentColor"/>
+            <circle cx="8" cy="10.4" r="1.15" fill="var(--dock-circle-bg)"/>
+          </svg>
+        </button>
+        <div class="dock-links">
+          <button type="button" data-view-btn="side" aria-pressed="false">Side</button>
+          <button type="button" data-view-btn="34" aria-pressed="false">3/4</button>
+          <button type="button" data-view-btn="roof" aria-pressed="false">Roof</button>
+          <button type="button" data-view-btn="nose" aria-pressed="false">Nose</button>
+          <span class="ctrl-sep" aria-hidden="true"></span>
+          <button type="button" data-mood-btn="studio" class="active" aria-pressed="true">Studio</button>
+          <button type="button" data-mood-btn="carbon" aria-pressed="false">Carbon</button>
+          <button type="button" data-mood-btn="tunnel" aria-pressed="false">Tunnel</button>
+          <span class="ctrl-sep" aria-hidden="true"></span>
+          <button type="button" id="btnZoomOut" aria-label="Zoom out" class="dock-icon">&minus;</button>
+          <button type="button" id="btnZoomIn" aria-label="Zoom in" class="dock-icon">+</button>
+          <button type="button" id="btnLoupe" aria-pressed="false" title="Hold Space or toggle">Loupe</button>
+        </div>
+        <button type="button" class="dock-cta" id="btnReplay" title="Replay drop-in">Replay</button>
       </nav>
       <div class="chrome" aria-hidden="false">
         <span class="mark">F1 by Khan</span>

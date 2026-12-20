@@ -1,0 +1,12 @@
+/assets/*.glb
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: model/gltf-binary
+
+/assets/*.jpg
+  Cache-Control: public, max-age=604800
+
+/src/*.js
+  Cache-Control: public, max-age=300
+
+/styles.css
+  Cache-Control: public, max-age=300

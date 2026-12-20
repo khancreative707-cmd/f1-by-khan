@@ -1,0 +1,8 @@
+{
+  "name": "suspended-starter",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes serve -l 5173 .",
+    "optimize": "bash tools/optimize.sh assets/source/car-original.glb assets/car.glb 2048 0.5"
+  }
+}

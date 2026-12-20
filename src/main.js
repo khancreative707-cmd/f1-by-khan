@@ -200,6 +200,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     scene.environment = envMgr.getEnv(name);
     key.color.setHex(m.keyColor); key.intensity = m.keyInt;
     fill.color.setHex(m.fillColor); fill.intensity = m.fillInt;
+    fx.uniforms.uMood.value = name === 'carbon' ? 1 : (name === 'tunnel' ? 2 : 0);
     fx.uniforms.uBgBase.value.setRGB(m.bgBase[0], m.bgBase[1], m.bgBase[2]);
     fx.uniforms.uBgTop.value.setRGB(m.bgTop[0], m.bgTop[1], m.bgTop[2]);
     fx.uniforms.uSmoke.value.setRGB(m.smoke[0], m.smoke[1], m.smoke[2]);

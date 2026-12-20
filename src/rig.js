@@ -304,21 +304,32 @@ export function createShadowRig(renderer, scene, L) {
   };
 }
 
-export function placeCar(root, rig, samples, renderer, cfg, isLowEnd) {
+export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTransform) {
   const L = cfg.length;
-  const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
-  const qUp = new THREE.Quaternion().setFromAxisAngle(X, PI / 2);
-  const n = new THREE.Vector3().fromArray(NOSE[cfg.nose] || NOSE['+z']).applyQuaternion(qUp);
-  const qYaw = new THREE.Quaternion().setFromAxisAngle(Z, Math.atan2(n.x, n.y));
-  root.quaternion.copy(qYaw).multiply(qUp);
-  root.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3());
-  root.scale.setScalar(L / size.y); root.updateMatrixWorld(true);
-  box.setFromObject(root);
-  const c = box.getCenter(new THREE.Vector3());
-  root.position.set(-c.x, -c.y, -c.z); root.updateMatrixWorld(true);
+  let placement;
+  if (reuseTransform) {
+    root.quaternion.copy(reuseTransform.quaternion);
+    root.scale.copy(reuseTransform.scale);
+    root.position.copy(reuseTransform.position);
+    root.updateMatrixWorld(true);
+    placement = reuseTransform;
+  } else {
+    const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+    const qUp = new THREE.Quaternion().setFromAxisAngle(X, PI / 2);
+    const n = new THREE.Vector3().fromArray(NOSE[cfg.nose] || NOSE['+z']).applyQuaternion(qUp);
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(Z, Math.atan2(n.x, n.y));
+    root.quaternion.copy(qYaw).multiply(qUp);
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3());
+    root.scale.setScalar(L / size.y); root.updateMatrixWorld(true);
+    box.setFromObject(root);
+    const c = box.getCenter(new THREE.Vector3());
+    root.position.set(-c.x, -c.y, -c.z); root.updateMatrixWorld(true);
+  }
 
   const meshes = [];
+  const paintMats = [], carbonMats = [], allTextures = [];
+  const texSeen = new Set();
   let total = 0;
   const anisoCap = isLowEnd ? 4 : 8;
   const maxAniso = Math.min(anisoCap, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
@@ -331,13 +342,15 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd) {
       if (!m) return;
       const nm = (m.name || '').toLowerCase();
       if (nm.indexOf('paint') >= 0) {
-        m.metalness = 0.52; m.roughness = 0.21;
-        if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.80; m.clearcoatRoughness = 0.09; }
-        m.envMapIntensity = 1.80;
+        m.metalness = 0.50; m.roughness = 0.14;
+        if (m.isMeshPhysicalMaterial) { m.clearcoat = 1.0; m.clearcoatRoughness = 0.04; }
+        m.envMapIntensity = 1.90;
+        if (!paintMats.includes(m)) paintMats.push(m);
       } else if (nm.indexOf('carbon') >= 0) {
-        m.metalness = 0.22; m.roughness = 0.34;
-        if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.55; m.clearcoatRoughness = 0.18; }
+        m.metalness = 0.22; m.roughness = 0.30;
+        if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.60; m.clearcoatRoughness = 0.14; }
         m.envMapIntensity = 1.70;
+        if (!carbonMats.includes(m)) carbonMats.push(m);
       } else if (nm.indexOf('decals') >= 0 || nm.indexOf('number_') >= 0) {
         m.metalness = 0.04; m.roughness = 0.38;
         if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.35; m.clearcoatRoughness = 0.18; }
@@ -375,12 +388,17 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd) {
       }
       if (m.envMapIntensity !== undefined) m.envMapIntensity *= cfg.env;
       ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'specularColorMap', 'specularIntensityMap'].forEach((k) => {
-        if (m[k] && m[k].anisotropy !== maxAniso) { m[k].anisotropy = maxAniso; m[k].needsUpdate = true; }
+        const tex = m[k];
+        if (!tex) return;
+        if (tex.anisotropy !== maxAniso) { tex.anisotropy = maxAniso; tex.needsUpdate = true; }
+        if (!texSeen.has(tex)) { texSeen.add(tex); allTextures.push(tex); }
       });
     });
     total += o.geometry.attributes.position.count;
   });
 
+  // Sample vertices for tracking box (recomputed on swap for exact full-model hull)
+  samples.length = 0;
   const stride = Math.max(1, Math.floor(total / 20000));
   const all = [], v = new THREE.Vector3();
   meshes.forEach((o) => {
@@ -390,15 +408,43 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd) {
       all.push(v.clone());
     }
   });
-  let ymax = -1e9;
-  all.forEach((p) => { if (p.y > ymax) ymax = p.y; });
-  let tipZ = 0, tn = 0;
-  all.forEach((p) => { if (p.y > ymax - 0.02 * L) { tipZ += p.z; tn++; } });
-  const dz = (cfg.alignNose && tn ? tipZ / tn : 0) - cfg.pivotZ;
-  root.position.z -= dz; root.updateMatrixWorld(true);
+  let dz = 0;
+  if (!reuseTransform) {
+    let ymax = -1e9;
+    all.forEach((p) => { if (p.y > ymax) ymax = p.y; });
+    let tipZ = 0, tn = 0;
+    all.forEach((p) => { if (p.y > ymax - 0.02 * L) { tipZ += p.z; tn++; } });
+    dz = (cfg.alignNose && tn ? tipZ / tn : 0) - cfg.pivotZ;
+    root.position.z -= dz; root.updateMatrixWorld(true);
+    placement = {
+      quaternion: root.quaternion.clone(),
+      scale: root.scale.clone(),
+      position: root.position.clone(),
+      dz
+    };
+  }
   const keep = Math.max(1, Math.floor(all.length / 700));
   for (let i = 0; i < all.length; i += keep) {
     const p2 = all[i].clone(); p2.z -= dz; samples.push(p2);
   }
-  rig.add(root);
+  if (rig) rig.add(root);
+  return { placement, paintMats, carbonMats, allTextures };
+}
+
+export function disposeModel(root) {
+  if (!root) return;
+  const geos = new Set(), mats = new Set(), texs = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.geometry) geos.add(o.geometry);
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+      if (!m) return;
+      mats.add(m);
+      Object.values(m).forEach((val) => { if (val && val.isTexture) texs.add(val); });
+    });
+  });
+  texs.forEach((t) => t.dispose());
+  mats.forEach((m) => m.dispose());
+  geos.forEach((g) => g.dispose());
+  if (root.parent) root.parent.remove(root);
 }

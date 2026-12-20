@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { MANIFEST, CFG_DEFAULTS, COPY, BEATS, FINISHES } from './config.js';
 import {
   makeMaskMat,
   makeFluidAdvectMat,
@@ -9,7 +10,7 @@ import {
   makeFluidGradMat,
   makeFxMat
 } from './shaders.js';
-import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } from './rig.js';
+import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disposeModel } from './rig.js';
 
 (async function () {
   document.documentElement.classList.add('js');
@@ -18,12 +19,21 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   }, { threshold: 0.12 }) : null;
   document.querySelectorAll('.reveal').forEach((el) => { if (ioReveal) ioReveal.observe(el); else el.classList.remove('pre'); });
 
+  const storyWrap = document.getElementById('storyWrap');
   const stage = document.getElementById('stage');
   const canvas = document.getElementById('gl');
   const fallbackEl = document.getElementById('fallback');
+  const detailChip = document.getElementById('detailChip');
+  const beatCap = document.getElementById('beatCap');
+  const beatText = document.getElementById('beatText');
+  const beatCta = document.getElementById('beatCta');
+  const finishBar = document.getElementById('finishBar');
+  const finishLabel = document.getElementById('finishLabel');
+
   const params = new URLSearchParams(location.search);
   let fixedT = params.has('t') ? parseFloat(params.get('t')) : null;
   const debugMode = params.has('debug');
+  const overrideFile = params.get('file') || null;
   let reduce = false;
   try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
   if (reduce && fixedT === null) fixedT = 3.3;
@@ -42,37 +52,50 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   /* ---------- helpers ---------- */
   const PI = Math.PI;
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
   const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const easeIO4 = (x) => (x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2);
   const hash1 = (n) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
   const nowSec = () => performance.now() / 1000;
 
-  /* ---------- hardware capability tier ---------- */
-  let gpuName = '';
+  /* ---------- hardware capability & connection tier ---------- */
+  let gpuName = '', maxTexSize = 8192;
   try {
     const glCtx = renderer.getContext();
-    const dbg = glCtx && glCtx.getExtension('WEBGL_debug_renderer_info');
+    maxTexSize = glCtx.getParameter(glCtx.MAX_TEXTURE_SIZE) || 8192;
+    const dbg = glCtx.getExtension('WEBGL_debug_renderer_info');
     if (dbg) gpuName = String(glCtx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
   } catch (e) {}
   const isSoftware = /swiftshader|llvmpipe|software/i.test(gpuName);
-  const isLowEnd = isSoftware || (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  const lowMem = Boolean(navigator.deviceMemory && navigator.deviceMemory <= 4);
+  const isLowEnd = isSoftware || lowMem || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  const saveData = Boolean(conn && (conn.saveData || /^(slow-)?2g$/i.test(conn.effectiveType || '')));
+  const useMobileFull = isCoarse || lowMem || maxTexSize < 8192;
 
-  /* ---------- CAR CONFIG (URL-overridable) ---------- */
+  /* ---------- CFG (URL-overridable) ---------- */
   const CFG = {
-    file: params.get('file') || './assets/car-hd.glb',
-    length: parseFloat(params.get('len') || '4.1'),
-    nose: params.get('nose') || '+z',
-    hookX: parseFloat(params.get('hook') || '.065'),
-    alignNose: params.get('align') !== '0',
-    pivotZ: parseFloat(params.get('pz') || '0'),
-    env: parseFloat(params.get('env') || '1.15'),
-    camDist: parseFloat(params.get('cam') || '12.6'),
-    camY: parseFloat(params.get('camy') || '-.02')
+    length: parseFloat(params.get('len') || String(CFG_DEFAULTS.length)),
+    nose: params.get('nose') || CFG_DEFAULTS.nose,
+    hookX: parseFloat(params.get('hook') || String(CFG_DEFAULTS.hookX)),
+    alignNose: params.get('align') !== '0' ? CFG_DEFAULTS.alignNose : false,
+    pivotZ: parseFloat(params.get('pz') || String(CFG_DEFAULTS.pivotZ)),
+    env: parseFloat(params.get('env') || String(CFG_DEFAULTS.env)),
+    camDist: parseFloat(params.get('cam') || String(CFG_DEFAULTS.camDist)),
+    camY: parseFloat(params.get('camy') || String(CFG_DEFAULTS.camY)),
+    CONTACT_URL: CFG_DEFAULTS.CONTACT_URL
   };
   const L = CFG.length;
   const WIRE_LEN = 7.4;
   const CAM_MIN = 3.2, CAM_MAX = 14.5;
   const IDLE_DELAY = 7.5;
+
+  // Optional single CTA button — hidden when CONTACT_URL is empty
+  if (CFG.CONTACT_URL) {
+    beatCta.href = CFG.CONTACT_URL;
+    beatCta.textContent = COPY.ctaLabel;
+  }
 
   /* ---------- scene graph ---------- */
   const scene = new THREE.Scene();
@@ -94,10 +117,12 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   const camera = new THREE.PerspectiveCamera(24, 1.6, 0.05, 100);
   camera.layers.enable(1);
   let targetCamD = clamp(params.has('cam') ? CFG.camDist : defaultCamDist(), CAM_MIN, CAM_MAX), camD = targetCamD;
+  let targetCamX = 0, camXNow = 0;
   let targetCamY = clamp(parseFloat(params.get('pan') || String(defaultCamY())), -1.85, 1.85), camYNow = targetCamY;
+  let targetFov = 24, fovNow = 24;
   camera.position.set(0, camYNow, camD); camera.lookAt(0, camYNow, 0);
 
-  /* ---------- render targets, obstacle-aware fluid sim, loupe & composite ---------- */
+  /* ---------- render targets, fluid sim, loupe & composite ---------- */
   const hasFloatRT = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
   let rtColor = null, rtMask = null, rtLoupe = null;
   let rtFluidA = null, rtFluidB = null, rtDiv = null, rtPA = null, rtPB = null;
@@ -122,12 +147,9 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   }
   function allocFluidRTs(fw, fh) {
     [rtFluidA, rtFluidB, rtDiv, rtPA, rtPB].forEach((rt) => { if (rt) rt.dispose(); });
-    rtFluidA = makeFluidRT(fw, fh);
-    rtFluidB = makeFluidRT(fw, fh);
+    rtFluidA = makeFluidRT(fw, fh); rtFluidB = makeFluidRT(fw, fh);
     if (hasFloatRT) {
-      rtDiv = makeFluidRT(fw, fh);
-      rtPA = makeFluidRT(fw, fh);
-      rtPB = makeFluidRT(fw, fh);
+      rtDiv = makeFluidRT(fw, fh); rtPA = makeFluidRT(fw, fh); rtPB = makeFluidRT(fw, fh);
     }
   }
   allocFluidRTs(FLUID_W, FLUID_H);
@@ -140,54 +162,37 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   const fluidJacobiMat = makeFluidJacobiMat(FLUID_W, FLUID_H);
   const fluidGradMat = makeFluidGradMat(FLUID_W, FLUID_H);
   const fx = makeFxMat(hasFloatRT, FLUID_W, FLUID_H);
-
   const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const fsGeo = new THREE.PlaneGeometry(2, 2);
   const quadScene = new THREE.Scene(); quadScene.add(new THREE.Mesh(fsGeo, fx));
   const fluidScene = new THREE.Scene();
   const fluidMesh = new THREE.Mesh(fsGeo, fluidAdvectMat); fluidScene.add(fluidMesh);
 
-  /* ---------- loader & lazy decoders ---------- */
-  const loaderEl = document.getElementById('loader');
-  const loadTxt = document.getElementById('loadTxt');
-  const loadSub = document.getElementById('loadSub');
-  const loadStage = document.getElementById('loadStage');
-  function syncTrackWidth() { if (loadStage) loaderEl.style.setProperty('--track-w', loadStage.clientWidth + 'px'); }
-  syncTrackWidth();
-  window.addEventListener('resize', syncTrackWidth);
-
-  function setLoad(p, mbText) {
-    p = clamp(p, 0, 1); syncTrackWidth();
-    loadTxt.textContent = 'Loading ' + String(Math.round(p * 100)).padStart(2, '0') + '%';
-    if (mbText && loadSub) loadSub.textContent = mbText;
-    loaderEl.style.setProperty('--p', p);
-  }
-
-  async function loadCar() {
+  /* ---------- GLTF loader helper (lazy KTX2 / Draco) ---------- */
+  async function loadGLB(url, onProgress) {
     const base = 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/';
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
-    // Lazy-load heavy Draco / KTX2 decoders only when requested by file name
-    if (/ktx2/i.test(CFG.file)) {
+    if (/ktx2/i.test(url)) {
       const { KTX2Loader } = await import('three/addons/loaders/KTX2Loader.js');
       const ktx2 = new KTX2Loader(); ktx2.setTranscoderPath(base + 'basis/'); ktx2.detectSupport(renderer); loader.setKTX2Loader(ktx2);
     }
-    if (/draco/i.test(CFG.file)) {
+    if (/draco/i.test(url)) {
       const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
       const draco = new DRACOLoader(); draco.setDecoderPath(base + 'draco/gltf/'); loader.setDRACOLoader(draco);
     }
     return new Promise((resolve, reject) => {
-      loader.load(
-        CFG.file,
-        (g) => resolve(g.scene),
-        (e) => {
-          if (e.lengthComputable && e.total > 0) {
-            setLoad(e.loaded / e.total, (e.loaded / 1048576).toFixed(1) + ' / ' + (e.total / 1048576).toFixed(1) + ' MB');
-          }
-        },
-        reject
-      );
+      loader.load(url, (g) => resolve(g.scene), (e) => {
+        if (onProgress && e.lengthComputable && e.total > 0) onProgress(e.loaded, e.total);
+      }, reject);
     });
+  }
+
+  /* ---------- detail chip helper ---------- */
+  function showChip(txt) {
+    if (!txt) { detailChip.classList.remove('show'); return; }
+    detailChip.textContent = txt;
+    detailChip.classList.add('show');
   }
 
   /* ---------- moods ---------- */
@@ -215,6 +220,92 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     if (window.__ready) shadowRig.update(camera, currentAng, pendX, pendZ, dropY, true);
   }
 
+  /* ---------- surface-safe paint-finish switcher (600 ms lerp, never recolours baked livery) ---------- */
+  const hashFinish = (location.hash.match(/finish=([a-z]+)/i) || [])[1];
+  const initialFinishId = FINISHES.some((f) => f.id === hashFinish) ? hashFinish : 'gloss';
+  let activeFinish = FINISHES.find((f) => f.id === initialFinishId) || FINISHES[0];
+  let finishState = {
+    paint: { ...activeFinish.paint },
+    carbon: { ...activeFinish.carbon }
+  };
+  let finishFrom = null, finishTo = null, finishStartMs = 0;
+  let paintMats = [], carbonMats = [];
+  let swapGlitch = 0, swapGlitchStartMs = -1; // short wall-clock glitch envelope (220 ms) fired on proxy->full swap & finish change
+  let introPulseStartMs = -1;
+  const triggerSwapGlitch = () => { swapGlitchStartMs = performance.now(); swapGlitch = 0.85; };
+  const triggerIntroPulse = () => { introPulseStartMs = performance.now(); introPulse = 0; };
+
+  function applyFinishImmediate(state) {
+    paintMats.forEach((m) => {
+      m.metalness = state.paint.metalness;
+      m.roughness = state.paint.roughness;
+      if (m.isMeshPhysicalMaterial) { m.clearcoat = state.paint.clearcoat; m.clearcoatRoughness = state.paint.clearcoatRoughness; }
+      m.envMapIntensity = state.paint.env * CFG.env;
+    });
+    carbonMats.forEach((m) => {
+      m.metalness = state.carbon.metalness;
+      m.roughness = state.carbon.roughness;
+      if (m.isMeshPhysicalMaterial) { m.clearcoat = state.carbon.clearcoat; m.clearcoatRoughness = state.carbon.clearcoatRoughness; }
+      m.envMapIntensity = state.carbon.env * CFG.env;
+    });
+  }
+
+  function setFinish(id, instant) {
+    const f = FINISHES.find((x) => x.id === id);
+    if (!f) return;
+    activeFinish = f;
+    finishLabel.textContent = f.label;
+    finishBar.querySelectorAll('.finish-swatch').forEach((btn) => {
+      const on = btn.dataset.finish === f.id;
+      btn.setAttribute('aria-checked', String(on));
+      btn.tabIndex = on ? 0 : -1;
+    });
+    if (!instant) {
+      finishFrom = { paint: { ...finishState.paint }, carbon: { ...finishState.carbon } };
+      finishTo = { paint: { ...f.paint }, carbon: { ...f.carbon } };
+      finishStartMs = performance.now();
+      swapGlitch = Math.max(swapGlitch, 0.85);
+      triggerSwapGlitch();
+      try { history.replaceState(null, '', '#finish=' + f.id); } catch (_) {}
+      kickFrame();
+    } else {
+      finishState = { paint: { ...f.paint }, carbon: { ...f.carbon } };
+      finishFrom = finishTo = null;
+      applyFinishImmediate(finishState);
+    }
+  }
+
+  // Build accessible swatch buttons right inside .finish-bar
+  FINISHES.forEach((f) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'finish-swatch';
+    btn.dataset.finish = f.id;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-label', `${f.label} finish`);
+    btn.setAttribute('aria-checked', String(f.id === activeFinish.id));
+    btn.title = f.label;
+    btn.style.setProperty('--sw', f.swatch);
+    btn.tabIndex = f.id === activeFinish.id ? 0 : -1;
+    btn.addEventListener('click', () => { setFinish(f.id, false); markInteract(); });
+    finishBar.insertBefore(btn, finishLabel);
+  });
+  finishLabel.textContent = activeFinish.label;
+  finishBar.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const curId = (e.target && e.target.dataset && e.target.dataset.finish) || activeFinish.id;
+    const idx = Math.max(0, FINISHES.findIndex((f) => f.id === curId));
+    const next = FINISHES[(idx + (e.key === 'ArrowRight' ? 1 : FINISHES.length - 1)) % FINISHES.length];
+    setFinish(next.id, false);
+    const targetBtn = finishBar.querySelector(`[data-finish="${next.id}"]`);
+    if (targetBtn) targetBtn.focus();
+  });
+  window.addEventListener('hashchange', () => {
+    const m = location.hash.match(/finish=([a-z]+)/i);
+    if (m && FINISHES.some((f) => f.id === m[1])) setFinish(m[1], false);
+  });
+
   /* ---------- timeline: pure function of loop time t (0..4 s) ---------- */
   function timeline(t) {
     const S = {};
@@ -234,6 +325,63 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     return S;
   }
 
+  /* ---------- scroll story beats (Lenis 1.1.18 pinned) ---------- */
+  let scrollProgress = 0, scrollBlend = 0, inCloseUp = false, activeBeatId = 'hero';
+  let lastCaption = '';
+  function getScrollProgress() {
+    if (reduce || !storyWrap) return 0;
+    const rect = storyWrap.getBoundingClientRect();
+    const maxScroll = Math.max(1, storyWrap.offsetHeight - window.innerHeight);
+    return clamp(-rect.top / maxScroll, 0, 1);
+  }
+  function evalBeats(p) {
+    let cur = BEATS[0], prev = BEATS[0];
+    for (let i = 0; i < BEATS.length; i++) {
+      const b = BEATS[i];
+      if (p >= b.range[0] && p <= b.range[1]) { cur = b; prev = BEATS[Math.max(0, i - 1)]; break; }
+      if (p > b.range[1]) { cur = b; prev = b; }
+    }
+    const local = clamp((p - cur.range[0]) / Math.max(0.001, cur.range[1] - cur.range[0]), 0, 1);
+    const e = sm(0, 0.45, local);
+    const cam = {
+      x: lerp(prev.cam.x, cur.cam.x, e),
+      y: lerp(prev.cam.y, cur.cam.y, e),
+      dist: lerp(prev.cam.dist, cur.cam.dist, e),
+      fov: lerp(prev.cam.fov, cur.cam.fov, e)
+    };
+    const tVal = lerp(cur.t[0], cur.t[1], local);
+    let ang = null;
+    if (cur.angleDeg !== null) {
+      const fromAng = prev.angleDeg !== null ? (prev.angleDeg * PI / 180) : timeline(prev.t[1]).angle;
+      ang = lerp(fromAng, cur.angleDeg * PI / 180, e);
+    }
+    const fxTarget = lerp(prev.fx, cur.fx, e);
+    return { cur, cam, tVal, ang, fxTarget };
+  }
+  function setCaption(beat) {
+    if (beat.id === activeBeatId && lastCaption === beat.caption) return;
+    activeBeatId = beat.id;
+    if (beat.caption !== lastCaption) {
+      lastCaption = beat.caption;
+      beatCap.classList.add('swap');
+      setTimeout(() => {
+        beatText.textContent = beat.caption;
+        beatCap.classList.toggle('hero-lead', Boolean(beat.isHero));
+        beatCta.hidden = !(beat.showCta && CFG.CONTACT_URL);
+        beatCap.classList.remove('swap');
+      }, 140);
+    }
+  }
+
+  let lenis = null;
+  if (!reduce && fixedT === null) {
+    import('https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.mjs').then(({ default: Lenis }) => {
+      lenis = new Lenis({ smoothWheel: true, syncTouch: false, lerp: 0.095 });
+      lenis.on('scroll', () => { scrollProgress = getScrollProgress(); kickFrame(); });
+    }).catch(() => {});
+    window.addEventListener('scroll', () => { scrollProgress = getScrollProgress(); kickFrame(); }, { passive: true });
+  }
+
   /* ---------- resize ---------- */
   function resize() {
     const cw = stage.clientWidth, ch = stage.clientHeight;
@@ -247,8 +395,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     if (rtMask) rtMask.dispose();
     if (rtLoupe) { rtLoupe.dispose(); rtLoupe = null; }
     const msaa = isLowEnd ? 0 : (dpr > 1.25 ? 2 : 4);
-    rtColor = makeRT(W, H, msaa);
-    rtMask = makeRT(W, H, 0);
+    rtColor = makeRT(W, H, msaa); rtMask = makeRT(W, H, 0);
     const newFH = FLUID_BASE_H;
     const newFW = Math.max(100, Math.min(380, Math.round(newFH * (W / H))));
     if (Math.abs(newFW - FLUID_W) > 12 || Math.abs(newFH - FLUID_H) > 12) {
@@ -304,9 +451,10 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     hudRead.style.left = Math.max(10, l - 1.5) + '%';
     hudRead.style.top = (tp + h * (S.phaseB ? 0.56 : 0.30)) + '%';
     hudRead.style.opacity = boxOp > 0.5 ? 1 : 0;
+    const fn = activeFinish.label.toUpperCase();
     const txt = S.phaseB
-      ? `${modeLabel}\nFRAME ${msEma.toFixed(1)} MS\nANGLE ${angleDeg} DEG`
-      : `${modeLabel}  ${fpsEma.toFixed(0)} FPS\nFRAME ${msEma.toFixed(1)} MS\nSCALE ${scale.toFixed(2)}`;
+      ? `${modeLabel} · ${fn}\nFRAME ${msEma.toFixed(1)} MS\nANGLE ${angleDeg} DEG`
+      : `${modeLabel}  ${fpsEma.toFixed(0)} FPS\nFINISH ${fn}\nSCALE ${scale.toFixed(2)}`;
     if (txt !== lastHud) { hudRead.textContent = txt; lastHud = txt; }
     hudLines.setAttribute('viewBox', '0 0 100 100');
     const a = S.seed * 7, x0 = l, y0 = tp, x1 = l + w;
@@ -316,7 +464,9 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     hudLines.style.opacity = boxOp;
   }
 
-  /* ---------- interaction, real taut cable physics, presets, loupe & drop-in ---------- */
+  /* ---------- interaction, taut physics, drop-in, streaming tiers ---------- */
+  let currentModelRoot = null, savedPlacement = null;
+  let proxyReady = false, fullReady = false, fullLoading = false, introPulse = -1;
   let targetOffset = 0, offset = 0, vel = 0, dragging = false, lastX = 0, lastY = 0, lastInteract = -99;
   let ptrInside = false, ptrHasPos = false, ptrUvX = -10, ptrUvY = -10, ptrPrevUvX = -10, ptrPrevUvY = -10;
   let ptrVelX = 0, ptrVelY = 0, ptrEnergy = 0, ptrX = -1000, ptrY = -1000, fluidWakeFrames = 0;
@@ -326,20 +476,11 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   let frameRunning = false, pageVisible = !document.hidden, stageInView = true, contextLost = false, pinchDist = 0;
   let activeView = null;
 
-  // Analytical C∞ damped hoist drop curve
   let dropActive = false, dropElapsed = 0, dropY = 0, dropStart = 5.2, dropCaught = false, dropYaw = 0, chromeShown = true;
   const DROP_W0 = 3.9, DROP_ZETA = 0.90, DROP_DUR = 2.15;
-  const DROP_WD = DROP_W0 * Math.sqrt(1 - DROP_ZETA * DROP_ZETA);
-  const DROP_DECAY = DROP_ZETA * DROP_W0;
-  function dropCurve(t) {
-    const env = Math.exp(-DROP_DECAY * t);
-    const raw = env * (Math.cos(DROP_WD * t) + (DROP_DECAY / DROP_WD) * Math.sin(DROP_WD * t));
-    return raw * (1 - sm(DROP_DUR * 0.78, DROP_DUR, t));
-  }
-  function computeDropStart() {
-    const yTop = CFG.camY + CFG.camDist * Math.tan((camera.fov * PI / 180) * 0.5);
-    return Math.max(4.6, yTop + L * 0.5 + 0.45);
-  }
+  const DROP_WD = DROP_W0 * Math.sqrt(1 - DROP_ZETA * DROP_ZETA), DROP_DECAY = DROP_ZETA * DROP_W0;
+  const dropCurve = (t) => Math.exp(-DROP_DECAY * t) * (Math.cos(DROP_WD * t) + (DROP_DECAY / DROP_WD) * Math.sin(DROP_WD * t)) * (1 - sm(DROP_DUR * 0.78, DROP_DUR, t));
+  function computeDropStart() { return Math.max(4.6, CFG.camY + CFG.camDist * Math.tan((camera.fov * PI / 180) * 0.5) + L * 0.5 + 0.45); }
   function startDrop() {
     dropStart = computeDropStart();
     dropActive = true; dropElapsed = 0; dropY = dropStart; dropCaught = false; dropYaw = 0.19; chromeShown = false;
@@ -352,18 +493,13 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   function stepDrop(dt) {
     if (!dropActive) return;
     dropElapsed += Math.min(dt, 0.033);
-    const f = dropCurve(Math.min(dropElapsed, DROP_DUR));
-    dropY = dropStart * f;
-    const fPos = Math.max(0, f);
-    dropYaw = 0.19 * Math.pow(fPos, 0.85);
+    const f = dropCurve(Math.min(dropElapsed, DROP_DUR)), fPos = Math.max(0, f);
+    dropY = dropStart * f; dropYaw = 0.19 * Math.pow(fPos, 0.85);
     pendX = Math.sin(dropElapsed * 2.9) * 0.014 * fPos * (1 - Math.exp(-3.0 * dropElapsed));
     pendZ = Math.sin(dropElapsed * 2.1 + 0.4) * 0.005 * fPos;
     if (!chromeShown && fPos < 0.12) { chromeShown = true; stage.classList.remove('dropping'); }
     if (!dropCaught && dropElapsed >= DROP_DUR * 0.55) { dropCaught = true; cableRingVel += 0.08; }
-    if (dropElapsed >= DROP_DUR) {
-      dropActive = false; dropY = 0; dropYaw = 0;
-      if (!chromeShown) { chromeShown = true; stage.classList.remove('dropping'); }
-    }
+    if (dropElapsed >= DROP_DUR) { dropActive = false; dropY = 0; dropYaw = 0; if (!chromeShown) { chromeShown = true; stage.classList.remove('dropping'); } }
   }
 
   function kickFrame() {
@@ -372,7 +508,6 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     }
   }
   function markInteract() { hasInteracted = true; lastInteract = nowSec(); kickFrame(); }
-
   function stageUv(e) {
     const r = stage.getBoundingClientRect();
     return {
@@ -383,7 +518,6 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     };
   }
 
-  // View presets (smooth spring-damped transitions)
   const VIEW_PRESETS = {
     side: { angle: PI / 2, cam: CFG.camDist, pan: CFG.camY },
     '34': { angle: PI / 4, cam: 12.6, pan: CFG.camY },
@@ -393,63 +527,45 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
   function goView(name, skipIdleMark) {
     const baseLoopAng = timeline(loopT).angle;
     if (name === 'reset') {
-      activeView = null;
-      targetOffset = 0; vel = 0; targetCamD = CFG.camDist; targetCamY = CFG.camY;
-      setViewBtn(null);
-      if (!skipIdleMark) markInteract();
-      return;
+      activeView = null; targetOffset = 0; vel = 0;
+      targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
+      setViewBtn(null); if (!skipIdleMark) markInteract(); return;
     }
-    const v = VIEW_PRESETS[name];
-    if (!v) return;
-    activeView = name;
-    targetOffset = v.angle - baseLoopAng;
-    vel = 0; targetCamD = v.cam; targetCamY = v.pan;
+    const v = VIEW_PRESETS[name]; if (!v) return;
+    activeView = name; targetOffset = v.angle - baseLoopAng; vel = 0;
+    targetCamD = v.cam; targetCamY = v.pan; targetCamX = 0;
     if (dropActive) { dropActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
-    setViewBtn(name);
-    if (!skipIdleMark) markInteract();
+    setViewBtn(name); if (!skipIdleMark) markInteract();
   }
   function setViewBtn(name) {
     document.querySelectorAll('[data-view-btn]').forEach((b) => {
       const on = b.getAttribute('data-view-btn') === name;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
+      b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on));
     });
   }
 
-  // Wire toolbar controls
-  document.querySelectorAll('[data-view-btn]').forEach((b) => {
-    b.addEventListener('click', () => goView(b.getAttribute('data-view-btn')));
-  });
-  document.querySelectorAll('[data-mood-btn]').forEach((b) => {
-    b.addEventListener('click', () => { applyMood(b.getAttribute('data-mood-btn')); markInteract(); });
-  });
-  const btnZoomIn = document.getElementById('btnZoomIn');
-  const btnZoomOut = document.getElementById('btnZoomOut');
-  const btnLoupe = document.getElementById('btnLoupe');
-  const btnReplay = document.getElementById('btnReplay');
-  if (btnZoomIn) btnZoomIn.addEventListener('click', () => { targetCamD = clamp(targetCamD - 2.0, CAM_MIN, CAM_MAX); markInteract(); });
-  if (btnZoomOut) btnZoomOut.addEventListener('click', () => { targetCamD = clamp(targetCamD + 2.0, CAM_MIN, CAM_MAX); if (targetCamD > 10.5) targetCamY = CFG.camY; markInteract(); });
-  if (btnLoupe) btnLoupe.addEventListener('click', () => {
-    loupeToggle = !loupeToggle;
-    btnLoupe.classList.toggle('active', loupeToggle);
-    btnLoupe.setAttribute('aria-pressed', String(loupeToggle));
+  document.querySelectorAll('[data-view-btn]').forEach((b) => b.addEventListener('click', () => goView(b.getAttribute('data-view-btn'))));
+  document.querySelectorAll('[data-mood-btn]').forEach((b) => b.addEventListener('click', () => { applyMood(b.getAttribute('data-mood-btn')); markInteract(); }));
+  document.getElementById('btnZoomIn').addEventListener('click', () => { targetCamD = clamp(targetCamD - 2.0, CAM_MIN, CAM_MAX); markInteract(); });
+  document.getElementById('btnZoomOut').addEventListener('click', () => { targetCamD = clamp(targetCamD + 2.0, CAM_MIN, CAM_MAX); if (targetCamD > 10.5) targetCamY = defaultCamY(); markInteract(); });
+  document.getElementById('btnLoupe').addEventListener('click', (e) => {
+    loupeToggle = !loupeToggle; e.currentTarget.classList.toggle('active', loupeToggle); e.currentTarget.setAttribute('aria-pressed', String(loupeToggle));
     if (loupeToggle && ptrX < 0) { ptrX = (W / K) * 0.5; ptrY = 450; }
     markInteract();
   });
-  if (btnReplay) btnReplay.addEventListener('click', () => {
-    activeView = null; setViewBtn(null);
-    targetOffset = 0; offset = 0; vel = 0; targetCamD = CFG.camDist; targetCamY = CFG.camY;
+  document.getElementById('btnReplay').addEventListener('click', () => {
+    activeView = null; setViewBtn(null); targetOffset = 0; offset = 0; vel = 0;
+    targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
     hasInteracted = false; startDrop();
   });
 
-  // Pointer, drag, vertical pan (Shift+drag when zoomed), pinch zoom & keyboard
   stage.addEventListener('pointerenter', (e) => {
     const pt = stageUv(e); ptrInside = true; ptrHasPos = true;
     ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
   });
   stage.addEventListener('pointerleave', () => { ptrInside = false; ptrHasPos = false; });
   stage.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.ctrl-bar')) return;
+    if (e.target.closest('.ctrl-bar, .finish-bar, .beat-cta')) return;
     const pt = stageUv(e); dragging = true; lastX = e.clientX; lastY = e.clientY; vel = 0;
     ptrInside = true; ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
     ptrEnergy = Math.max(ptrEnergy, 0.36);
@@ -469,11 +585,10 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
       ptrEnergy = Math.min(1, Math.max(ptrEnergy, 0.35 + spd * 14));
       fluidWakeFrames = 140;
       if (!dragging && Math.abs(pt.u - 0.5) < clamp(0.26 * (H / W), 0.10, 0.32)) {
-        pendXVel += clamp(du * 0.55, -0.04, 0.04);
-        pendZVel += clamp(-dv * 0.20, -0.015, 0.015);
+        pendXVel += clamp(du * 0.55, -0.04, 0.04); pendZVel += clamp(-dv * 0.20, -0.015, 0.015);
       }
     }
-    if (!e.target.closest('.ctrl-bar')) markInteract();
+    if (!e.target.closest('.ctrl-bar, .finish-bar, .beat-cta')) markInteract();
     if (dragging) {
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
@@ -489,19 +604,15 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
       }
     }
   });
-  function endDrag() { dragging = false; stage.classList.remove('dragging'); if (hasInteracted) lastInteract = nowSec(); }
+  const endDrag = () => { dragging = false; stage.classList.remove('dragging'); if (hasInteracted) lastInteract = nowSec(); };
   stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag);
-
-  // FIXED WHEEL SCROLL: normal wheel scrolls page to Overview/Controls; Ctrl/Meta/Alt+wheel (or trackpad pinch) zooms!
   stage.addEventListener('wheel', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) {
-      e.preventDefault();
-      targetCamD = clamp(targetCamD + e.deltaY * 0.012, CAM_MIN, CAM_MAX);
-      if (targetCamD > 11.2) targetCamY += (CFG.camY - targetCamY) * 0.25;
+      e.preventDefault(); targetCamD = clamp(targetCamD + e.deltaY * 0.012, CAM_MIN, CAM_MAX);
+      if (targetCamD > 11.2) targetCamY += (defaultCamY() - targetCamY) * 0.25;
       markInteract();
     }
   }, { passive: false });
-
   stage.addEventListener('touchstart', (e) => {
     if (e.touches.length === 2) {
       pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
@@ -516,50 +627,38 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     }
   }, { passive: true });
   stage.addEventListener('touchend', () => { pinchDist = 0; }, { passive: true });
-
   window.addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('.finish-bar')) return;
     if (e.key === 'ArrowLeft') { targetOffset -= 0.22; vel = -0.02; pendXVel -= 0.045; setViewBtn(null); markInteract(); }
     if (e.key === 'ArrowRight') { targetOffset += 0.22; vel = 0.02; pendXVel += 0.045; setViewBtn(null); markInteract(); }
     if (e.key === 'ArrowUp' && targetCamD < 11.5) { e.preventDefault(); targetCamY = clamp(targetCamY + 0.25, -1.85, 1.85); markInteract(); }
     if (e.key === 'ArrowDown' && targetCamD < 11.5) { e.preventDefault(); targetCamY = clamp(targetCamY - 0.25, -1.85, 1.85); markInteract(); }
-    if (e.key === '0' || e.key === 'r' || e.key === 'R') { goView('reset'); }
+    if (e.key === '0' || e.key === 'r' || e.key === 'R') goView('reset');
     if (e.key === ' ') {
       if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
-      e.preventDefault(); loupeKey = true;
-      if (ptrX < 0) { ptrX = (W / K) * 0.5; ptrY = 450; }
-      markInteract();
+      e.preventDefault(); loupeKey = true; if (ptrX < 0) { ptrX = (W / K) * 0.5; ptrY = 450; } markInteract();
     }
   });
   window.addEventListener('keyup', (e) => { if (e.key === ' ') loupeKey = false; });
 
-  // Context loss recovery & off-screen/tab pause (0% idle GPU draw when hidden or scrolled past)
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault(); contextLost = true; frameRunning = false;
-    fallbackEl.textContent = 'WebGL context paused. Waiting to restore…';
-    fallbackEl.style.display = 'grid';
+    fallbackEl.textContent = 'WebGL context paused. Waiting to restore…'; fallbackEl.style.display = 'grid';
   });
   canvas.addEventListener('webglcontextrestored', () => {
-    contextLost = false; fallbackEl.style.display = 'none';
-    resize(); applyMood(currentMood); kickFrame();
+    contextLost = false; fallbackEl.style.display = 'none'; resize(); applyMood(currentMood); kickFrame();
   });
-  document.addEventListener('visibilitychange', () => {
-    pageVisible = !document.hidden;
-    if (pageVisible) kickFrame(); else frameRunning = false;
-  });
+  document.addEventListener('visibilitychange', () => { pageVisible = !document.hidden; if (pageVisible) kickFrame(); else frameRunning = false; });
   if ('IntersectionObserver' in window) {
-    new IntersectionObserver((es) => {
-      stageInView = es[0].isIntersecting;
-      if (stageInView) kickFrame(); else frameRunning = false;
-    }, { threshold: 0.02 }).observe(stage);
+    new IntersectionObserver((es) => { stageInView = es[0].isIntersecting; if (stageInView) kickFrame(); else frameRunning = false; }, { threshold: 0.02 }).observe(stage);
   }
 
-  /* ---------- obstacle-aware fluid step (advect -> divergence -> Jacobi pressure -> gradient subtract) ---------- */
+  /* ---------- obstacle-aware fluid sim ---------- */
   function stepFluid(dt, obsTex, obsOn) {
     if (!fluidClear && ptrEnergy === 0 && fluidWakeFrames === 0) return;
     const advU = fluidAdvectMat.uniforms;
     if (fluidClear) {
-      advU.uInit.value = 1;
-      fluidMesh.material = fluidAdvectMat;
+      advU.uInit.value = 1; fluidMesh.material = fluidAdvectMat;
       renderer.setRenderTarget(rtFluidA); renderer.render(fluidScene, fsCam);
       renderer.setRenderTarget(rtFluidB); renderer.render(fluidScene, fsCam);
       if (hasFloatRT) {
@@ -568,171 +667,191 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
         renderer.setRenderTarget(rtPA); renderer.clear();
         renderer.setRenderTarget(rtPB); renderer.clear();
       }
-      renderer.setRenderTarget(null);
-      advU.uInit.value = 0; fluidClear = false;
+      renderer.setRenderTarget(null); advU.uInit.value = 0; fluidClear = false;
     }
-    advU.tPrev.value = rtFluidA.texture;
-    advU.tObs.value = obsTex;
-    advU.uObsEnabled.value = obsOn ? 1 : 0;
-    advU.uDt.value = dt;
-    advU.uPrevPtr.value.set(ptrPrevUvX, ptrPrevUvY);
-    advU.uPtr.value.set(ptrUvX, ptrUvY);
-    advU.uPtrVel.value.set(ptrVelX, ptrVelY);
-    advU.uPtrActive.value = ptrEnergy;
-    fluidMesh.material = fluidAdvectMat;
-    renderer.setRenderTarget(rtFluidB); renderer.render(fluidScene, fsCam);
+    advU.tPrev.value = rtFluidA.texture; advU.tObs.value = obsTex; advU.uObsEnabled.value = obsOn ? 1 : 0;
+    advU.uDt.value = dt; advU.uPrevPtr.value.set(ptrPrevUvX, ptrPrevUvY); advU.uPtr.value.set(ptrUvX, ptrUvY);
+    advU.uPtrVel.value.set(ptrVelX, ptrVelY); advU.uPtrActive.value = ptrEnergy;
+    fluidMesh.material = fluidAdvectMat; renderer.setRenderTarget(rtFluidB); renderer.render(fluidScene, fsCam);
     let tmp = rtFluidA; rtFluidA = rtFluidB; rtFluidB = tmp;
-
-    // Lightweight incompressible pressure projection so smoke parts genuinely around the wings & sidepods
     if (JACOBI_ITERS > 0 && obsOn) {
-      fluidDivMat.uniforms.tVel.value = rtFluidA.texture;
-      fluidDivMat.uniforms.tObs.value = obsTex;
-      fluidDivMat.uniforms.uObsEnabled.value = 1;
-      fluidMesh.material = fluidDivMat;
-      renderer.setRenderTarget(rtDiv); renderer.render(fluidScene, fsCam);
-
-      fluidMesh.material = fluidJacobiMat;
-      fluidJacobiMat.uniforms.tDiv.value = rtDiv.texture;
+      fluidDivMat.uniforms.tVel.value = rtFluidA.texture; fluidDivMat.uniforms.tObs.value = obsTex; fluidDivMat.uniforms.uObsEnabled.value = 1;
+      fluidMesh.material = fluidDivMat; renderer.setRenderTarget(rtDiv); renderer.render(fluidScene, fsCam);
+      fluidMesh.material = fluidJacobiMat; fluidJacobiMat.uniforms.tDiv.value = rtDiv.texture;
       for (let i = 0; i < JACOBI_ITERS; i++) {
-        fluidJacobiMat.uniforms.tP.value = rtPA.texture;
-        renderer.setRenderTarget(rtPB); renderer.render(fluidScene, fsCam);
+        fluidJacobiMat.uniforms.tP.value = rtPA.texture; renderer.setRenderTarget(rtPB); renderer.render(fluidScene, fsCam);
         tmp = rtPA; rtPA = rtPB; rtPB = tmp;
       }
-
-      fluidGradMat.uniforms.tVel.value = rtFluidA.texture;
-      fluidGradMat.uniforms.tP.value = rtPA.texture;
-      fluidGradMat.uniforms.tObs.value = obsTex;
-      fluidGradMat.uniforms.uObsEnabled.value = 1;
-      fluidMesh.material = fluidGradMat;
-      renderer.setRenderTarget(rtFluidB); renderer.render(fluidScene, fsCam);
+      fluidGradMat.uniforms.tVel.value = rtFluidA.texture; fluidGradMat.uniforms.tP.value = rtPA.texture;
+      fluidGradMat.uniforms.tObs.value = obsTex; fluidGradMat.uniforms.uObsEnabled.value = 1;
+      fluidMesh.material = fluidGradMat; renderer.setRenderTarget(rtFluidB); renderer.render(fluidScene, fsCam);
       tmp = rtFluidA; rtFluidA = rtFluidB; rtFluidB = tmp;
     }
-
     renderer.setRenderTarget(null);
     ptrPrevUvX = ptrUvX; ptrPrevUvY = ptrUvY;
-    const damp = Math.pow(0.84, dt * 60);
-    ptrVelX *= damp; ptrVelY *= damp;
-    ptrEnergy *= Math.pow(0.82, dt * 60);
-    if (ptrEnergy < 0.004) ptrEnergy = 0;
+    const damp = Math.pow(0.84, dt * 60); ptrVelX *= damp; ptrVelY *= damp;
+    ptrEnergy *= Math.pow(0.82, dt * 60); if (ptrEnergy < 0.004) ptrEnergy = 0;
     if (fluidWakeFrames > 0) fluidWakeFrames--;
   }
 
-  /* ---------- render & loop ---------- */
+  /* ---------- render & main loop ---------- */
   let slowFrames = 0, fastFrames = 0;
-  function renderAt(t, usePhysics, mixVal, forceShadow) {
+  function renderAt(t, usePhysics, mixVal, forceShadow, overrideAng) {
     const S = timeline(t);
     const fm = mixVal === undefined ? 1 : mixVal;
-    const ang = S.angle + offset + cableRing + dropYaw;
+    const ang = (overrideAng !== null && overrideAng !== undefined)
+      ? (overrideAng + cableRing + dropYaw)
+      : (S.angle + offset + cableRing + dropYaw);
     currentAng = ang;
     car.rotation.y = ang;
     if (usePhysics) {
       const bifilarSq = Math.max(0.25, WIRE_LEN * WIRE_LEN - 2 * CFG.hookX * CFG.hookX * (1 - Math.cos(ang)));
-      const lift = WIRE_LEN - Math.sqrt(bifilarSq);
-      pivot.position.y = L / 2 + lift + dropY;
-      pivot.rotation.z = pendX;
-      pivot.rotation.x = pendZ;
+      pivot.position.y = L / 2 + (WIRE_LEN - Math.sqrt(bifilarSq)) + dropY;
+      pivot.rotation.z = pendX; pivot.rotation.x = pendZ;
     } else {
-      pivot.position.y = L / 2;
-      pivot.rotation.z = S.sway;
-      pivot.rotation.x = 0;
+      pivot.position.y = L / 2; pivot.rotation.z = S.sway; pivot.rotation.x = 0;
     }
     wireCtrl.update(pivot);
-    // Real-time dual studio shadow (tracks turn, pendulum swing & drop-in height; skipped if stationary)
     shadowRig.update(camera, ang, usePhysics ? pendX : S.sway, usePhysics ? pendZ : 0, usePhysics ? dropY : 0, !!forceShadow);
 
-    camera.position.set(0, camYNow, camD);
-    camera.lookAt(0, camYNow, 0);
-    const needMask = (fm > 0.01) && (S.scan > -0.5 || S.ga * fm > 0.001 || S.gb * fm > 0.001 || S.dots * fm > 0.5 || (fm > 0.5 && S.intro >= 0));
+    camera.fov = fovNow; camera.position.set(camXNow, camYNow, camD); camera.lookAt(camXNow, camYNow, 0); camera.updateProjectionMatrix();
+    const gaVal = Math.max(S.ga * fm, swapGlitch);
+    const introVal = introPulse >= 0 ? introPulse : (fm > 0.5 ? S.intro : -1);
+    const needMask = (fm > 0.01 || swapGlitch > 0.01 || introVal >= 0) && (S.scan > -0.5 || gaVal > 0.001 || S.gb * fm > 0.001 || S.dots * fm > 0.5 || introVal >= 0);
     if (S.box * fm > 0.005) computeBB();
 
-    camera.layers.enable(1);
-    scene.overrideMaterial = null;
+    camera.layers.enable(1); scene.overrideMaterial = null;
     renderer.setRenderTarget(rtColor); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
-
     if (needMask) {
-      camera.layers.disable(1);
-      scene.overrideMaterial = maskMat;
+      camera.layers.disable(1); scene.overrideMaterial = maskMat;
       renderer.setRenderTarget(rtMask); renderer.clear(); renderer.render(scene, camera);
       scene.overrideMaterial = null; camera.layers.enable(1);
     }
-
     if (loupeMix > 0.01) {
       if (!rtLoupe) rtLoupe = makeRT(W, H, 0);
-      camera.layers.disable(1);
-      scene.overrideMaterial = loupeMat;
+      camera.layers.disable(1); scene.overrideMaterial = loupeMat;
       renderer.setRenderTarget(rtLoupe); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
       scene.overrideMaterial = null; camera.layers.enable(1);
     }
-
     renderer.setRenderTarget(null);
     const u = fx.uniforms;
-    u.tColor.value = rtColor.texture;
-    u.tMask.value = rtMask.texture;
-    u.tFluid.value = rtFluidA.texture;
+    u.tColor.value = rtColor.texture; u.tMask.value = rtMask.texture; u.tFluid.value = rtFluidA.texture;
     u.tLoupe.value = rtLoupe ? rtLoupe.texture : rtColor.texture;
-    u.uFxMix.value = fm;
-    u.uUseMask.value = needMask ? 1 : 0;
+    u.uFxMix.value = fm; u.uUseMask.value = needMask ? 1 : 0;
     u.uBB.value.set(bb.x0, bb.y0, bb.x1, bb.y1);
-    u.uIntro.value = fm > 0.5 ? S.intro : -1;
-    u.uGA.value = S.ga * fm;
-    u.uGB.value = S.gb * fm;
-    u.uScan.value = fm > 0.02 ? S.scan : -1;
-    u.uDots.value = S.dots * fm;
-    u.uSeed.value = S.seed;
+    u.uIntro.value = introVal; u.uGA.value = gaVal; u.uGB.value = S.gb * fm;
+    u.uScan.value = fm > 0.02 ? S.scan : -1; u.uDots.value = S.dots * fm; u.uSeed.value = S.seed;
     u.uLoupe.value.set(ptrX, ptrY, loupeMix);
     renderer.render(quadScene, fsCam);
 
     const deg = ('000' + (Math.abs(Math.round(ang * 180 / PI)) % 360)).slice(-3);
     const idleSec = nowSec() - lastInteract;
-    const modeLabel = dropActive ? 'HOIST' : (hasInteracted && !dragging && idleSec < IDLE_DELAY ? `HOLD ${(IDLE_DELAY - idleSec).toFixed(1)}S` : (dragging ? 'DRAG' : 'AUTO'));
+    const modeLabel = dropActive ? 'HOIST' : (scrollBlend > 0.5 ? 'SCROLL' : (hasInteracted && !dragging && idleSec < IDLE_DELAY ? `HOLD ${(IDLE_DELAY - idleSec).toFixed(1)}S` : (dragging ? 'DRAG' : 'AUTO')));
     updateHud(S, deg, fm, modeLabel);
   }
 
-  function frame() {
+  function frame(rafTs) {
     if (!pageVisible || !stageInView || contextLost) { frameRunning = false; return; }
+    if (lenis) lenis.raf(rafTs || performance.now());
     const now = performance.now(), dtm = now - lastFrame; lastFrame = now;
     const dt = clamp(dtm / 1000, 0.001, 0.05);
     if (dtm > 0 && dtm < 200) { msEma += (dtm - msEma) * 0.08; fpsEma = 1000 / msEma; }
+
+    // 600 ms smooth finish lerp
+    if (finishFrom && finishTo) {
+      const fp = clamp((now - finishStartMs) / 600, 0, 1);
+      const fe = sm(0, 1, fp);
+      ['paint', 'carbon'].forEach((grp) => {
+        ['metalness', 'roughness', 'clearcoat', 'clearcoatRoughness', 'env'].forEach((k) => {
+          finishState[grp][k] = lerp(finishFrom[grp][k], finishTo[grp][k], fe);
+        });
+      });
+      applyFinishImmediate(finishState);
+      if (fp >= 1) { finishFrom = finishTo = null; }
+    }
+    if (swapGlitchStartMs >= 0) {
+      const gp = (now - swapGlitchStartMs) / 220;
+      if (gp >= 1) { swapGlitch = 0; swapGlitchStartMs = -1; }
+      else swapGlitch = 0.85 * (1 - gp);
+    } else if (swapGlitch > 0) {
+      swapGlitch = 0;
+    }
+    if (introPulseStartMs >= 0) {
+      const ip = (now - introPulseStartMs) / 250;
+      if (ip >= 1) { introPulse = -1; introPulseStartMs = -1; }
+      else introPulse = ip;
+    }
+
     stepDrop(dt);
+    scrollProgress = getScrollProgress();
+    const scrollingActive = !reduce && fixedT === null && scrollProgress > 0.004;
+    const targetScrollBlend = scrollingActive ? 1 : 0;
+    // ~400 ms smooth handover between scroll story and autoplay loop
+    scrollBlend += (targetScrollBlend - scrollBlend) * (1 - Math.exp(-(scrollingActive ? 7.5 : 5.0) * dt));
+    if (scrollBlend < 0.004) scrollBlend = 0;
+
+    let overrideAng = null, renderT = fixedT !== null ? fixedT : loopT;
+    let targetFx;
     const idleSec = nowSec() - lastInteract;
     const isIdle = !hasInteracted || (!dragging && idleSec >= IDLE_DELAY);
-    const targetRate = (fixedT === null && isIdle && !dropActive) ? 1 : 0;
-    const targetFx = (fixedT !== null || (isIdle && !dropActive)) ? 1 : 0;
-    loopRate += (targetRate - loopRate) * (1 - Math.exp(-(targetRate > loopRate ? 1.4 : 6.0) * dt));
-    if (loopRate < 0.001) loopRate = 0;
-    fxMix += (targetFx - fxMix) * (1 - Math.exp(-(targetFx > fxMix ? 2.2 : 12.0) * dt));
-    if (fxMix < 0.005) fxMix = 0;
-    if (fxMix > 0.995) fxMix = 1;
-    if (fixedT === null) loopT = (loopT + dt * loopRate) % 4;
+
+    if (scrollingActive && !dragging) {
+      const b = evalBeats(scrollProgress);
+      setCaption(b.cur);
+      inCloseUp = Boolean(b.cur.needsFull);
+      // Close-up gate: hold camera distance >= 10.8 and show "Loading detail" until full tier swaps in
+      const gatedDist = (b.cur.needsFull && !fullReady && !overrideFile) ? Math.max(10.8, b.cam.dist) : b.cam.dist;
+      if (b.cur.needsFull && !fullReady && !overrideFile) showChip(fullLoading ? 'Loading detail…' : 'Loading detail');
+      else if (fullReady || !b.cur.needsFull) showChip('');
+      targetCamX = b.cam.x; targetCamY = b.cam.y; targetCamD = gatedDist; targetFov = b.cam.fov;
+      renderT = b.tVal;
+      if (b.ang !== null) overrideAng = b.ang + offset;
+      targetFx = b.fxTarget;
+    } else {
+      inCloseUp = targetCamD < 7.5;
+      if (inCloseUp && !fullReady && !overrideFile) showChip('Loading detail…');
+      else if (!fullLoading) showChip('');
+      const targetRate = (fixedT === null && isIdle && !dropActive && scrollBlend < 0.1) ? 1 : 0;
+      loopRate += (targetRate - loopRate) * (1 - Math.exp(-(targetRate > loopRate ? 1.4 : 6.0) * dt));
+      if (loopRate < 0.001) loopRate = 0;
+      if (fixedT === null) loopT = (loopT + dt * loopRate) % 4;
+      renderT = fixedT !== null ? fixedT : loopT;
+      targetFx = (fixedT !== null || (isIdle && !dropActive)) ? 1 : 0;
+      if (!scrollingActive) setCaption(BEATS[0]);
+    }
+
+    fxMix += (targetFx - fxMix) * (1 - Math.exp(-(targetFx > fxMix ? 2.4 : 12.0) * dt));
+    if (fxMix < 0.005) fxMix = 0; if (fxMix > 0.995) fxMix = 1;
+
     if (!dragging) {
-      targetOffset += vel * (dt * 60);
-      vel *= Math.pow(0.92, dt * 60);
+      targetOffset += vel * (dt * 60); vel *= Math.pow(0.92, dt * 60);
       if (Math.abs(vel) < 0.00005) vel = 0;
-      if (isIdle && hasInteracted) {
+      if (isIdle && hasInteracted && !scrollingActive) {
         targetOffset *= Math.exp(-1.1 * dt);
-        targetCamD += (CFG.camDist - targetCamD) * (1 - Math.exp(-0.9 * dt));
-        targetCamY += (CFG.camY - targetCamY) * (1 - Math.exp(-0.9 * dt));
+        targetCamD += (defaultCamDist() - targetCamD) * (1 - Math.exp(-0.9 * dt));
+        targetCamY += (defaultCamY() - targetCamY) * (1 - Math.exp(-0.9 * dt));
+        targetCamX *= Math.exp(-1.1 * dt);
         if (activeView) { activeView = null; setViewBtn(null); }
       }
     }
     offset += (targetOffset - offset) * (1 - Math.exp(-(dragging ? 20 : 12) * dt));
-    camD += (targetCamD - camD) * (1 - Math.exp(-10 * dt));
-    camYNow += (targetCamY - camYNow) * (1 - Math.exp(-10 * dt));
-    if (Math.abs(targetOffset) < 0.0005 && Math.abs(offset) < 0.0005 && isIdle) { targetOffset = 0; offset = 0; }
+    camD += (targetCamD - camD) * (1 - Math.exp(-9 * dt));
+    camXNow += (targetCamX - camXNow) * (1 - Math.exp(-9 * dt));
+    camYNow += (targetCamY - camYNow) * (1 - Math.exp(-9 * dt));
+    fovNow += (targetFov - fovNow) * (1 - Math.exp(-9 * dt));
+    if (Math.abs(targetOffset) < 0.0005 && Math.abs(offset) < 0.0005 && isIdle && !scrollingActive) { targetOffset = 0; offset = 0; }
+
     if (!dropActive) {
       const gravK = 9.81 / 2.85, airDamp = Math.exp(-1.95 * dt);
       const ambientSwayX = Math.sin(nowSec() * 0.88) * 0.0075 + Math.sin(nowSec() * 1.63 + 0.8) * 0.003;
       const ambientSwayZ = Math.cos(nowSec() * 0.64 + 1.2) * 0.0035;
       const eqX = (0.25 + 0.75 * loopRate) * ambientSwayX;
       const eqZ = (0.25 + 0.75 * loopRate) * ambientSwayZ;
-      pendXVel += -gravK * (pendX - eqX) * dt;
-      pendZVel += -gravK * 1.35 * (pendZ - eqZ) * dt;
+      pendXVel += -gravK * (pendX - eqX) * dt; pendZVel += -gravK * 1.35 * (pendZ - eqZ) * dt;
       pendXVel *= airDamp; pendZVel *= airDamp;
-      pendX = clamp(pendX + pendXVel * dt, -0.10, 0.10);
-      pendZ = clamp(pendZ + pendZVel * dt, -0.05, 0.05);
+      pendX = clamp(pendX + pendXVel * dt, -0.10, 0.10); pendZ = clamp(pendZ + pendZVel * dt, -0.05, 0.05);
     }
-    cableRingVel += -26.0 * cableRing * dt;
-    cableRingVel *= Math.exp(-7.5 * dt);
+    cableRingVel += -26.0 * cableRing * dt; cableRingVel *= Math.exp(-7.5 * dt);
     cableRing = clamp(cableRing + cableRingVel * dt, -0.025, 0.025);
 
     const targetLoupe = (loupeToggle || loupeKey) ? 1 : 0;
@@ -740,71 +859,124 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar } fro
     if (loupeMix < 0.004) loupeMix = 0;
 
     if (!dropActive) stepFluid(dt, rtColor.texture, true);
-    const t = fixedT !== null ? fixedT : loopT;
-    renderAt(t, fixedT === null, fxMix, false);
+    renderAt(renderT, fixedT === null, fxMix, false, overrideAng);
 
-    if (msEma > 38 && scale > 0.72) { slowFrames++; fastFrames = 0; if (slowFrames > 60) { scale = Math.max(0.72, scale - 0.12); slowFrames = 0; resize(); } }
+    // Never allow adaptive scale below 0.80 during close-up beats
+    const scaleFloor = inCloseUp ? 0.80 : 0.72;
+    if (scale < scaleFloor) { scale = scaleFloor; resize(); }
+    if (msEma > 38 && scale > scaleFloor) { slowFrames++; fastFrames = 0; if (slowFrames > 60) { scale = Math.max(scaleFloor, scale - 0.10); slowFrames = 0; resize(); } }
     else if (msEma < 20 && scale < 1.0) { fastFrames++; slowFrames = 0; if (fastFrames > 60) { scale = Math.min(1.0, scale + 0.06); fastFrames = 0; resize(); } }
     else { slowFrames = 0; fastFrames = 0; }
 
-    const keepGoing = fixedT === null || dragging || dropActive || loupeMix > 0.004 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || Math.abs(camYNow - targetCamY) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
+    const keepGoing = fixedT === null || dragging || dropActive || scrollingActive || loupeMix > 0.004 || swapGlitch > 0 || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
     if (keepGoing) requestAnimationFrame(frame); else frameRunning = false;
   }
 
-  /* ---------- public hooks (QA + optional ?debug) ---------- */
-  window.__setT = (t) => { fixedT = t; offset = 0; targetOffset = 0; vel = 0; renderAt(t, false, 1, true); };
+  /* ---------- background full-quality tier streaming & hitch-free swap ---------- */
+  async function streamFullModel() {
+    if (overrideFile || saveData || fullLoading || fullReady) return;
+    fullLoading = true;
+    const url = useMobileFull ? MANIFEST.fullMobile : MANIFEST.fullDesktop;
+    try {
+      const fullRoot = await loadGLB(url, (loaded, total) => {
+        if (inCloseUp) showChip(`Loading detail ${Math.round((loaded / total) * 100)}%`);
+      });
+      const oldRoot = currentModelRoot;
+      const tmpSamples = [];
+      const info = placeCar(fullRoot, null, tmpSamples, renderer, CFG, isLowEnd, savedPlacement);
+      paintMats = info.paintMats; carbonMats = info.carbonMats;
+      applyFinishImmediate(finishState);
+      // Pre-upload every texture & pre-compile shaders off-scene BEFORE swap frame -> zero frame hitch or double-draw!
+      info.allTextures.forEach((tex) => { if (renderer.initTexture) renderer.initTexture(tex); });
+      const compileScene = new THREE.Scene();
+      compileScene.environment = scene.environment;
+      const kC = key.clone(); const fC = fill.clone();
+      compileScene.add(kC, fC, fullRoot);
+      if (renderer.compileAsync) await renderer.compileAsync(compileScene, camera);
+      else if (renderer.compile) renderer.compile(compileScene, camera);
+      compileScene.remove(fullRoot);
+
+      // Swap on next clean frame under short glitch pulse
+      requestAnimationFrame(() => {
+        samples.length = 0; tmpSamples.forEach((v) => samples.push(v));
+        disposeModel(oldRoot);
+        rig.add(fullRoot);
+        currentModelRoot = fullRoot;
+        fullReady = true; fullLoading = false;
+        window.__fullReady = true;
+        triggerSwapGlitch();
+        showChip('');
+        shadowRig.update(camera, currentAng, pendX, pendZ, dropY, true);
+        kickFrame();
+      });
+    } catch (err) {
+      console.warn('Full detail stream skipped:', err);
+      fullLoading = false; showChip('');
+    }
+  }
+
+  /* ---------- QA hooks (debugState gated behind ?debug) ---------- */
+  window.__setT = (t) => { fixedT = t; offset = 0; targetOffset = 0; vel = 0; renderAt(t, false, 1, true, null); };
   if (debugMode) {
     window.__debugState = () => ({
-      file: CFG.file, mood: currentMood, isLowEnd, msaa: rtColor ? rtColor.samples : 0,
-      loopT, loopRate, fxMix, dropActive, dropY, dropElapsed, offset, targetOffset,
-      camD, camY: camYNow, scale, pendX, pendZ, loupeMix, idleSec: nowSec() - lastInteract,
-      hasInteracted, hasFloatRT, jacobiIters: JACOBI_ITERS, ptrEnergy
+      proxyReady, fullReady, tier: overrideFile || (useMobileFull ? MANIFEST.fullMobile : MANIFEST.fullDesktop),
+      mood: currentMood, finish: activeFinish.id, beat: activeBeatId, scrollProgress, inCloseUp,
+      saveData, isLowEnd, msaa: rtColor ? rtColor.samples : 0, loopT, loopRate, fxMix,
+      dropActive, dropY, camD, camY: camYNow, scale, pendX, pendZ, loupeMix, hasFloatRT
     });
   }
 
-  /* ---------- boot ---------- */
+  /* ---------- boot: Poster -> Proxy -> Crossfade -> Idle Full Stream ---------- */
   resize();
   applyMood(currentMood);
   try {
-    const root = await loadCar();
-    placeCar(root, rig, samples, renderer, CFG, isLowEnd);
-    loadTxt.textContent = 'Preparing studio…';
-    if (loadSub) loadSub.textContent = 'Warming shaders';
-    loaderEl.style.setProperty('--p', 1);
+    const startUrl = overrideFile || MANIFEST.proxy;
+    const proxyRoot = await loadGLB(startUrl);
+    const info = placeCar(proxyRoot, rig, samples, renderer, CFG, isLowEnd, null);
+    currentModelRoot = proxyRoot;
+    savedPlacement = info.placement;
+    paintMats = info.paintMats; carbonMats = info.carbonMats;
+    setFinish(activeFinish.id, true);
+    if (overrideFile) { fullReady = true; window.__fullReady = true; }
+
     wireCtrl.update(pivot);
     shadowRig.update(camera, 0, 0, 0, 0, true);
     if (renderer.compile) renderer.compile(scene, camera);
     stepFluid(1 / 60, rtColor.texture, false);
-    // Apply deep-link URL view / angle overrides
+
     if (params.has('view')) {
-      goView(params.get('view'), true);
-      offset = targetOffset; camD = targetCamD; camYNow = targetCamY;
+      goView(params.get('view'), true); offset = targetOffset; camD = targetCamD; camYNow = targetCamY;
       hasInteracted = true; lastInteract = nowSec();
     } else if (params.has('angle')) {
-      const targetA = parseFloat(params.get('angle')) * PI / 180;
-      targetOffset = offset = targetA - timeline(0.5).angle;
+      targetOffset = offset = (parseFloat(params.get('angle')) * PI / 180) - timeline(0.5).angle;
       hasInteracted = true; lastInteract = nowSec();
     }
-    const playDrop = (fixedT === null && !params.has('view') && !params.has('angle')) || params.has('drop');
-    // Full on-screen warm-up frame while loader is opaque so descent frame 1 has zero GPU hitch
-    renderAt(0.5, false, 0, true);
+
+    // Warm up frame & crossfade poster -> live WebGL under brief intro flash
+    renderAt(fixedT !== null ? fixedT : 0.5, false, fixedT !== null ? 1 : 0, true, null);
     await new Promise((res) => requestAnimationFrame(res));
-    if (playDrop) startDrop();
-    renderAt(playDrop ? 0.5 : (fixedT !== null ? fixedT : 0.5), playDrop, playDrop ? 0 : 1, true);
-    await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-    loaderEl.classList.add('done');
-    setTimeout(() => { loaderEl.style.display = 'none'; }, fixedT !== null ? 0 : 450);
-    window.__ready = true;
+    stage.classList.add('webgl-on');
+    proxyReady = true; window.__ready = true;
+    if (fixedT === null && !params.has('view') && !params.has('angle')) {
+      loopT = 0.5;
+      triggerIntroPulse();
+    }
+
+    // Schedule idle background stream for full 4K (or 2K mobile) model
+    if (!overrideFile && !saveData) {
+      const kickStream = () => streamFullModel();
+      if ('requestIdleCallback' in window) requestIdleCallback(kickStream, { timeout: 1200 });
+      else setTimeout(kickStream, 250);
+    }
   } catch (err) {
     console.error(err);
-    loaderEl.classList.add('done');
     fallbackEl.style.display = 'grid';
     return;
   }
 
   if (fixedT !== null && !params.has('drop')) {
-    renderAt(fixedT, false, 1, true);
-    requestAnimationFrame(() => renderAt(fixedT, false, 1, true));
+    renderAt(fixedT, false, 1, true, null);
+    requestAnimationFrame(() => renderAt(fixedT, false, 1, true, null));
   } else {
     frameRunning = true; lastFrame = performance.now(); requestAnimationFrame(frame);
   }

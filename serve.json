@@ -3,14 +3,36 @@
     {
       "source": "assets/*.glb",
       "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400" },
+        { "key": "Content-Type", "value": "model/gltf-binary" }
+      ]
+    },
+    {
+      "source": "assets/*.*.glb",
+      "headers": [
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
         { "key": "Content-Type", "value": "model/gltf-binary" }
       ]
     },
     {
+      "source": "assets/*.avif",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
+        { "key": "Content-Type", "value": "image/avif" }
+      ]
+    },
+    {
+      "source": "assets/*.webp",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
+        { "key": "Content-Type", "value": "image/webp" }
+      ]
+    },
+    {
       "source": "assets/*.jpg",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=604800" }
+        { "key": "Cache-Control", "value": "public, max-age=604800" },
+        { "key": "Content-Type", "value": "image/jpeg" }
       ]
     },
     {

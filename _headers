@@ -1,6 +1,12 @@
-/assets/*.glb
+/assets/*.*.glb
   Cache-Control: public, max-age=31536000, immutable
   Content-Type: model/gltf-binary
+
+/assets/*.avif
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*.webp
+  Cache-Control: public, max-age=31536000, immutable
 
 /assets/*.jpg
   Cache-Control: public, max-age=604800

@@ -365,8 +365,8 @@ export function makeFxMat(hasFloatRT, fw, fh) {
       '    col=mix(col, sc, uFxMix);',
       '  }',
       // 3. Clean Transition A (0.90..1.25 s): replaces harsh black blocks with mode-native optical passes
-      '  if(uGA>.001 && uFxMix>.01){',
-      '    float a=uGA*uFxMix;',
+      '  if(uGA>.001){',
+      '    float a=uGA;',
       '    vec2 q=(p-uBB.xy)/bbs;',
       '    float slice=floor(p.y/18.0);',
       '    float h=hash21(vec2(slice, floor(uSeed*3.0)));',
@@ -489,7 +489,7 @@ export function makeFxMat(hasFloatRT, fw, fh) {
       '    vec3 rCol=uMood<0.5 ? vec3(0.16,0.19,0.21) : (uMood<1.5 ? accHi : vec3(0.98,0.68,0.32));',
       '    col=mix(col, rCol, ring*0.78);',
       '  }',
-      '  if(uIntro>=0. && uFxMix>.5) col=introLook(p,uIntro,col,lum,inCar);',
+      '  if(uIntro>=0.) col=introLook(p,uIntro,col,lum,inCar);',
       '  gl_FragColor=vec4(col,1.); }'
     ].join('\n'),
     depthTest: false, depthWrite: false

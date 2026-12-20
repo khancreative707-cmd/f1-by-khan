@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>F1 by Khan</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23fcfcfc'/%3E%3Cline x1='6' y1='0' x2='6' y2='10' stroke='%23101514' stroke-width='1'/%3E%3Cline x1='10' y1='0' x2='10' y2='10' stroke='%23101514' stroke-width='1'/%3E%3Ccircle cx='6' cy='10' r='1.3' fill='%23101514'/%3E%3Ccircle cx='10' cy='10' r='1.3' fill='%23101514'/%3E%3C/svg%3E">
-<meta name="description" content="A race car hangs from two braided steel cables in a studio, turning from side view to roof view with real-time shadows, an obstacle-aware wind-tunnel wake, and a glitch pass. Built with Three.js and GLSL.">
+<meta name="description" content="Motion-first 3D automotive showcase: progressive three-stage WebGL streaming, scroll-driven camera beats, surface-finish switcher, real-time silhouette shadows, and bespoke GLSL effects.">
 <meta property="og:title" content="F1 by Khan">
 <meta property="og:description" content="Interactive suspended 3D race car studio built with Three.js and GLSL.">
 <meta property="og:type" content="website">
@@ -16,11 +16,11 @@
 <meta name="twitter:image" content="https://khancreative707-cmd.github.io/f1-by-khan/assets/og-preview.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="image" type="image/avif" href="./assets/poster.avif" fetchpriority="high">
 <script>
-// Preload only the actual model URL being requested (avoids wasted 3.7 MB fetch on ?file= overrides)
 (function () {
   var p = new URLSearchParams(location.search);
-  var href = p.get('file') || './assets/car-hd.glb';
+  var href = p.get('file') || './assets/car-lo.bb5bf314.glb';
   var l = document.createElement('link');
   l.rel = 'preload'; l.as = 'fetch'; l.crossOrigin = 'anonymous'; l.href = href;
   document.head.appendChild(l);
@@ -31,69 +31,49 @@
 </head>
 <body>
 <div class="hero">
-  <div class="stage" id="stage" role="img" aria-label="F1 by Khan: a race car suspended from two braided steel cables, slowly turning from side view to roof view with live studio shadows and wind-tunnel air flow.">
-    <canvas id="gl"></canvas>
-    <div class="hud" aria-hidden="true">
-      <svg class="hud-lines" id="hudLines" preserveAspectRatio="none"></svg>
-      <div class="hud-box" id="hudBox"></div>
-      <div class="hud-read" id="hudRead"></div>
-    </div>
-    <nav class="ctrl-bar" aria-label="Studio controls">
-      <button type="button" data-view-btn="side" aria-pressed="false">Side</button>
-      <button type="button" data-view-btn="34" aria-pressed="false">3/4</button>
-      <button type="button" data-view-btn="roof" aria-pressed="false">Roof</button>
-      <button type="button" data-view-btn="nose" aria-pressed="false">Nose</button>
-      <button type="button" data-view-btn="reset" aria-pressed="false">Reset</button>
-      <span class="ctrl-sep" aria-hidden="true"></span>
-      <button type="button" data-mood-btn="studio" class="active" aria-pressed="true">Studio</button>
-      <button type="button" data-mood-btn="carbon" aria-pressed="false">Carbon</button>
-      <button type="button" data-mood-btn="tunnel" aria-pressed="false">Tunnel</button>
-      <span class="ctrl-sep" aria-hidden="true"></span>
-      <button type="button" id="btnZoomOut" aria-label="Zoom out">&minus;</button>
-      <button type="button" id="btnZoomIn" aria-label="Zoom in">+</button>
-      <button type="button" id="btnLoupe" aria-pressed="false" title="Hold Space or toggle">Loupe</button>
-      <button type="button" id="btnReplay" title="Replay drop-in">Replay</button>
-    </nav>
-    <div class="chrome" aria-hidden="false">
-      <span class="mark">F1 by Khan</span>
-      <span class="line">Created with passion</span>
-      <span class="year">&copy; 2026</span>
-    </div>
-    <div class="hint" aria-hidden="true">Drag to rotate &middot; Scroll to browse &middot; Ctrl+scroll or +/&minus; to zoom &middot; Hold Space for loupe &middot; R to reset</div>
-    <div class="fallback" id="fallback">This piece needs WebGL and the car model. Open the page in a recent desktop or mobile browser.</div>
-    <div class="loader" id="loader" aria-live="polite">
-      <div class="load-stage" id="loadStage">
-        <div class="load-ticks" aria-hidden="true"></div>
-        <div class="load-track" aria-hidden="true"><div class="load-fill"></div></div>
-        <div class="tire-runner" id="tireRunner" aria-hidden="true">
-          <div class="tire-streaks"><span></span><span></span><span></span></div>
-          <div class="tire-shadow"></div>
-          <svg class="tire-wheel" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="32" cy="32" r="29" fill="#141719"/>
-            <circle cx="32" cy="32" r="28.2" stroke="#2c3136" stroke-width="1.2"/>
-            <circle cx="32" cy="32" r="24.2" stroke="#e92608" stroke-width="2.3" stroke-dasharray="26 14 26 14 26 46" stroke-linecap="butt"/>
-            <circle cx="32" cy="32" r="21.4" stroke="#22262a" stroke-width="0.9"/>
-            <circle cx="32" cy="32" r="18.2" fill="#1a1e22" stroke="#454c53" stroke-width="1"/>
-            <g stroke="#788088" stroke-width="1.35" stroke-linecap="round">
-              <line x1="32" y1="14.5" x2="32" y2="23.5"/>
-              <line x1="32" y1="40.5" x2="32" y2="49.5"/>
-              <line x1="14.5" y1="32" x2="23.5" y2="32"/>
-              <line x1="40.5" y1="32" x2="49.5" y2="32"/>
-              <line x1="19.6" y1="19.6" x2="26" y2="26"/>
-              <line x1="38" y1="38" x2="44.4" y2="44.4"/>
-              <line x1="44.4" y1="19.6" x2="38" y2="26"/>
-              <line x1="26" y1="38" x2="19.6" y2="44.4"/>
-            </g>
-            <circle cx="32" cy="32" r="7.2" fill="#0f1214" stroke="#5b636b" stroke-width="1"/>
-            <polygon points="32,27.2 36.1,29.6 36.1,34.4 32,36.8 27.9,34.4 27.9,29.6" fill="#d9c63b" opacity="0.9"/>
-            <circle cx="32" cy="32" r="2.1" fill="#101514"/>
-          </svg>
-        </div>
+  <div class="story-wrap" id="storyWrap">
+    <div class="stage" id="stage" role="img" aria-label="F1 by Khan: a race car suspended from two braided steel cables, turning through side view, roof view, close-up detail beats, and surface finishes.">
+      <picture class="poster" id="poster">
+        <source srcset="./assets/poster.avif" type="image/avif">
+        <img src="./assets/poster.webp" alt="Suspended race car side profile" fetchpriority="high" decoding="async">
+      </picture>
+      <canvas id="gl"></canvas>
+      <div class="hud" aria-hidden="true">
+        <svg class="hud-lines" id="hudLines" preserveAspectRatio="none"></svg>
+        <div class="hud-box" id="hudBox"></div>
+        <div class="hud-read" id="hudRead"></div>
       </div>
-      <div class="load-meta">
-        <span class="load-pct" id="loadTxt">Loading 00%</span>
-        <span class="load-sub" id="loadSub">F1 by Khan &middot; Studio</span>
+      <div class="beat-caption hero-lead" id="beatCap" aria-live="polite">
+        <span id="beatText">Motion-first websites for automotive and product brands.</span>
+        <a class="beat-cta" id="beatCta" hidden rel="noopener noreferrer">Start a project</a>
       </div>
+      <div class="detail-chip" id="detailChip" aria-live="polite"></div>
+      <div class="finish-bar" id="finishBar" role="radiogroup" aria-label="Surface finish">
+        <span class="finish-label" id="finishLabel">Gloss</span>
+      </div>
+      <nav class="ctrl-bar" aria-label="Studio controls">
+        <button type="button" data-view-btn="side" aria-pressed="false">Side</button>
+        <button type="button" data-view-btn="34" aria-pressed="false">3/4</button>
+        <button type="button" data-view-btn="roof" aria-pressed="false">Roof</button>
+        <button type="button" data-view-btn="nose" aria-pressed="false">Nose</button>
+        <button type="button" data-view-btn="reset" aria-pressed="false">Reset</button>
+        <span class="ctrl-sep" aria-hidden="true"></span>
+        <button type="button" data-mood-btn="studio" class="active" aria-pressed="true">Studio</button>
+        <button type="button" data-mood-btn="carbon" aria-pressed="false">Carbon</button>
+        <button type="button" data-mood-btn="tunnel" aria-pressed="false">Tunnel</button>
+        <span class="ctrl-sep" aria-hidden="true"></span>
+        <button type="button" id="btnZoomOut" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="btnZoomIn" aria-label="Zoom in">+</button>
+        <button type="button" id="btnLoupe" aria-pressed="false" title="Hold Space or toggle">Loupe</button>
+        <button type="button" id="btnReplay" title="Replay drop-in">Replay</button>
+      </nav>
+      <div class="chrome" aria-hidden="false">
+        <span class="mark">F1 by Khan</span>
+        <span class="line">Created with passion</span>
+        <span class="year">&copy; 2026</span>
+      </div>
+      <div class="hint" aria-hidden="true">Scroll for story &middot; Drag to rotate &middot; Ctrl+scroll or +/&minus; to zoom &middot; Space for loupe &middot; R to reset</div>
+      <div class="fallback" id="fallback">This piece needs WebGL and the car model. Open the page in a recent desktop or mobile browser.</div>
     </div>
   </div>
 </div>
@@ -103,29 +83,29 @@
     <div class="label"><b>Overview</b></div>
     <div>
       <h2>A car hangs from two steel cables and turns.</h2>
-      <p>Nothing on this page is a video. The car is a single compressed glTF model lowered from the top edge on braided steel cables, lit with real-time silhouette shadows across three studio moods. When idle, a four-second loop sweeps from side profile through a tracking box, block-mask glitch, orange scan, and roof view; the moment you interact, every glitch clears so you inspect only the car.</p>
+      <p>Nothing on this page is a video. First paint is an inline AVIF/WebP poster, followed immediately by a 1.35 MB interactive proxy, then the full 4K Meshopt model streams in quietly while you browse. Scroll drives five camera beats from side profile to roof scan to close-up wing and cockpit inspections, backed by real-time silhouette shadows across three lighting moods.</p>
     </div>
   </section>
   <section class="reveal pre">
     <div class="label"><b>How it is made</b></div>
     <div>
-      <h2>Built for sharpness, weight, and restraint.</h2>
+      <h2>Staged delivery, real physics, restraint.</h2>
       <div class="cols">
-        <div><h3>4K hero, kept fast</h3><p>Full 4096 px livery and decal WebP maps with lossless carbon weave and Meshopt geometry keep the download around 3.7 MB while holding up in tight close-ups.</p></div>
-        <div><h3>Real shadows &amp; flow</h3><p>Dual orthographic silhouette shadows blur onto the studio floor and wall as the car turns and swings. An obstacle-aware wind-tunnel wake parts cleanly around the wings.</p></div>
-        <div><h3>Live readout</h3><p>The numbers beside the tracking box reflect live mode (auto, hold countdown, drag), frame time in milliseconds, render scale, and the car's angle in degrees.</p></div>
+        <div><h3>Three-stage load</h3><p>17 KB AVIF poster at frame 0, 1.35 MB proxy interactive right away, then 8.55 MB full 4K (3.21 MB on mobile) swapped invisibly under a brief glitch pulse with zero frame hitch.</p></div>
+        <div><h3>Mode-native GLSL</h3><p>Studio drafting blueprint, Carbon cryo-LIDAR and CAD contours, and Tunnel thermal CFD heat-map share one composite pass alongside the restored full-screen crosshair flash.</p></div>
+        <div><h3>Finish physics</h3><p>Because the model carries a baked livery texture, finishes adjust only roughness, clearcoat, and metalness — never recolouring sponsor art or lettering.</p></div>
       </div>
     </div>
   </section>
   <section class="reveal pre">
     <div class="label"><b>Controls</b></div>
     <dl>
-      <dt>Drag</dt><dd>Turn the car by hand with taut steel-cable pendulum physics. Glitch effects clear immediately while you inspect; after 7.5 seconds idle, the car glides back into the loop.</dd>
-      <dt>Pointer</dt><dd>Move across the white field to leave a quiet laminar wind-tunnel wake that deflects around the car.</dd>
-      <dt>Zoom &amp; pan</dt><dd>Use <kbd>Ctrl</kbd> + scroll, trackpad or touch pinch, or <kbd>+</kbd> / <kbd>&minus;</kbd>. Hold <kbd>Shift</kbd> + drag (or <kbd>&uarr;</kbd> <kbd>&darr;</kbd>) when zoomed in to pan nose to diffuser.</dd>
-      <dt><kbd>Space</kbd> / Loupe</dt><dd>Inspect surface curvature and normals through a circular optical lens.</dd>
-      <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd> / <kbd>R</kbd></dt><dd>Rotate in steps, or press <kbd>R</kbd> / <kbd>0</kbd> to reset angle, zoom, and pan.</dd>
-      <dt>Reduced motion</dt><dd>If your device asks for less motion, the drop-in intro and loop pause on a still roof view.</dd>
+      <dt>Scroll</dt><dd>Scrub smoothly through the five-beat story (powered by Lenis). Returning to the top resumes the four-second studio loop.</dd>
+      <dt>Drag</dt><dd>Turn the car by hand with taut steel-cable pendulum physics. Glitch effects clear immediately while inspecting; idle returns after 7.5 s.</dd>
+      <dt>Swatches</dt><dd>Switch between Gloss, Satin, Matte, Metallic, and Carbon surface finishes above the wordmark (arrow keys supported, saved in <code>#finish=</code>).</dd>
+      <dt>Zoom &amp; pan</dt><dd>Use <kbd>Ctrl</kbd> + scroll, pinch, or <kbd>+</kbd> / <kbd>&minus;</kbd>. Hold <kbd>Shift</kbd> + drag (or <kbd>&uarr;</kbd> <kbd>&darr;</kbd>) when zoomed in to pan.</dd>
+      <dt><kbd>Space</kbd> / Loupe</dt><dd>Inspect surface curvature and normals through a circular optical lens tuned to each mood.</dd>
+      <dt>Reduced motion</dt><dd>If your device asks for less motion, scrubbing and dollies pause on a calm still roof view.</dd>
     </dl>
   </section>
 </main>

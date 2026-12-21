@@ -318,8 +318,53 @@ export function createShadowRig(renderer, scene, L) {
   };
 }
 
+/* Tiny procedural 2x2 twill carbon-fibre weave (zero network bytes, seamless tiling on body panels) */
+export function createWeaveTextures() {
+  const s = 32;
+  const cv = document.createElement('canvas'); cv.width = s; cv.height = s;
+  const ctx = cv.getContext('2d');
+  const bv = document.createElement('canvas'); bv.width = s; bv.height = s;
+  const bctx = bv.getContext('2d');
+  const cell = s / 4; // 4x4 twill pattern repeat
+  for (let y = 0; y < 4; y++) {
+    for (let x = 0; x < 4; x++) {
+      const phase = (x + y) % 4;
+      const hi = phase < 2;
+      const g = ctx.createLinearGradient(
+        hi ? x * cell : x * cell,
+        hi ? y * cell : y * cell,
+        hi ? (x + 1) * cell : x * cell,
+        hi ? y * cell : (y + 1) * cell
+      );
+      if (hi) {
+        g.addColorStop(0.0, '#101415');
+        g.addColorStop(0.5, '#343c40');
+        g.addColorStop(1.0, '#101415');
+      } else {
+        g.addColorStop(0.0, '#0c0f10');
+        g.addColorStop(0.5, '#202629');
+        g.addColorStop(1.0, '#0c0f10');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(x * cell, y * cell, cell, cell);
+      bctx.fillStyle = hi ? '#d8d8d8' : '#3a3a3a';
+      bctx.fillRect(x * cell, y * cell, cell, cell);
+    }
+  }
+  const map = new THREE.CanvasTexture(cv);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(52, 52);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.CanvasTexture(bv);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.set(52, 52);
+  return { map, bump };
+}
+
+const DECAL_MAT_PATTERNS = ['decals', 'number_', 'sw_decals'];
+
 export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTransform) {
   const L = cfg.length;
+  const isNeutral = (cfg.livery || 'neutral') !== 'original';
+  const neutralCol = new THREE.Color(cfg.neutralColor || '#101514');
   let placement;
   if (reuseTransform) {
     root.quaternion.copy(reuseTransform.quaternion);
@@ -342,7 +387,7 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
   }
 
   const meshes = [];
-  const paintMats = [], carbonMats = [], allTextures = [];
+  const paintMats = [], carbonMats = [], allTextures = [], hiddenMats = [];
   const texSeen = new Set();
   let total = 0;
   const anisoCap = isLowEnd ? 4 : 8;
@@ -352,27 +397,43 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
     if (!o.isMesh) return;
     meshes.push(o);
     o.frustumCulled = false;
-    (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+    const matsArr = Array.isArray(o.material) ? o.material : [o.material];
+    const hasDecalOnly = matsArr.length > 0 && matsArr.every((m) => {
+      const nm = (m && m.name || '').toLowerCase();
+      return DECAL_MAT_PATTERNS.some((p) => nm.indexOf(p) >= 0);
+    });
+    if (isNeutral && hasDecalOnly) {
+      o.visible = false;
+      matsArr.forEach((m) => { if (m && m.name && !hiddenMats.includes(m.name)) hiddenMats.push(m.name); });
+      return;
+    }
+    matsArr.forEach((m) => {
       if (!m) return;
       const nm = (m.name || '').toLowerCase();
       if (nm.indexOf('paint') >= 0) {
-        m.metalness = 0.50; m.roughness = 0.14;
+        if (isNeutral) {
+          m.map = null;
+          m.color.copy(neutralCol);
+          m.needsUpdate = true;
+        }
+        m.metalness = 0.45; m.roughness = 0.12;
         if (m.isMeshPhysicalMaterial) { m.clearcoat = 1.0; m.clearcoatRoughness = 0.04; }
-        m.envMapIntensity = 1.90;
+        m.envMapIntensity = 2.15;
         if (!paintMats.includes(m)) paintMats.push(m);
       } else if (nm.indexOf('carbon') >= 0) {
-        m.metalness = 0.22; m.roughness = 0.30;
-        if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.60; m.clearcoatRoughness = 0.14; }
-        m.envMapIntensity = 1.70;
+        m.metalness = 0.22; m.roughness = 0.28;
+        if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.65; m.clearcoatRoughness = 0.12; }
+        m.envMapIntensity = 1.75;
         if (!carbonMats.includes(m)) carbonMats.push(m);
       } else if (nm.indexOf('decals') >= 0 || nm.indexOf('number_') >= 0) {
         m.metalness = 0.04; m.roughness = 0.38;
         if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.35; m.clearcoatRoughness = 0.18; }
         m.envMapIntensity = 0.90;
       } else if (nm.indexOf('sidewall') >= 0) {
-        m.metalness = 0.0; m.roughness = 0.62;
-        if (m.isMeshPhysicalMaterial) m.specularIntensity = 0.48;
-        m.envMapIntensity = 1.15;
+        if (isNeutral) { m.map = null; m.color.setHex(0x181a1b); m.needsUpdate = true; }
+        m.metalness = 0.0; m.roughness = 0.68;
+        if (m.isMeshPhysicalMaterial) m.specularIntensity = 0.42;
+        m.envMapIntensity = 1.05;
       } else if (nm.indexOf('mirror') >= 0) {
         m.metalness = 0.95; m.roughness = 0.06;
         if (m.isMeshPhysicalMaterial && m.specularColor) m.specularColor.setRGB(1, 1, 1);
@@ -394,11 +455,14 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
       } else if (nm.indexOf('detail') >= 0 || nm.indexOf('generics') >= 0) {
         m.metalness = 0.32; m.roughness = 0.38; m.envMapIntensity = 1.3;
       } else if (nm.indexOf('cinture') >= 0) {
+        if (isNeutral) { m.map = null; m.color.setHex(0x232628); m.needsUpdate = true; }
         m.metalness = 0.0; m.roughness = 0.78; m.envMapIntensity = 0.85;
       } else if (nm.indexOf('steeringwheel') >= 0) {
         m.metalness = 0.15; m.roughness = 0.45; m.envMapIntensity = 1.1;
       } else if (nm.indexOf('lcd') >= 0 || nm.indexOf('clearled') >= 0) {
         m.metalness = 0.0; m.roughness = 0.25; m.envMapIntensity = 1.0;
+      } else if (isNeutral && nm.indexOf('redbull_color') >= 0) {
+        m.map = null; m.color.copy(neutralCol); m.needsUpdate = true;
       }
       if (m.envMapIntensity !== undefined) m.envMapIntensity *= cfg.env;
       ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'specularColorMap', 'specularIntensityMap'].forEach((k) => {
@@ -416,6 +480,7 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
   const stride = Math.max(1, Math.floor(total / 20000));
   const all = [], v = new THREE.Vector3();
   meshes.forEach((o) => {
+    if (!o.visible) return;
     const pa = o.geometry.attributes.position;
     for (let i = 0; i < pa.count; i += stride) {
       v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld);
@@ -442,7 +507,7 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
     const p2 = all[i].clone(); p2.z -= dz; samples.push(p2);
   }
   if (rig) rig.add(root);
-  return { placement, paintMats, carbonMats, allTextures };
+  return { placement, paintMats, carbonMats, allTextures, hiddenMats };
 }
 
 export function disposeModel(root) {

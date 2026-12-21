@@ -17,7 +17,11 @@ export const CFG_DEFAULTS = {
   env: 1.15,
   camDist: 12.6,
   camY: -0.02,
-  CONTACT_URL: '' // Leave empty to hide CTA button (confirm before filling in)
+  LIVERY: 'neutral',          // 'neutral' | 'original' (URL override: ?livery=original)
+  NEUTRAL_COLOR: '#101514',   // near-black studio paint base for neutral livery
+  CONTACT_EMAIL: '',          // Leave empty to hide contact block (never invent an address)
+  REPLY_PROMISE: '',          // Optional line shown under contact button only when filled in
+  CONTACT_URL: ''             // Legacy optional Beat 5 CTA URL (empty = hidden)
 };
 
 export const COPY = {
@@ -81,42 +85,40 @@ export const BEATS = [
   }
 ];
 
-/* Surface-only finish presets: redbull_paint.007 carries a baked livery texture (colours, numbers & sponsor art),
-   so every preset adjusts ONLY roughness, clearcoat, metalness and envMapIntensity — never recolouring logos or text. */
+/* Four neutral paint finishes. With LIVERY: 'neutral', body paint maps are replaced with NEUTRAL_COLOR (#101514)
+   and separate decal/number meshes are hidden; Carbon applies a crisp procedural twill weave to the body panels.
+   With ?livery=original, baked livery textures are left untouched and only surface parameters shift. */
 export const FINISHES = [
   {
     id: 'gloss',
     label: 'Gloss',
-    swatch: 'linear-gradient(135deg, #1b2230 0%, #525f76 48%, #0e131b 100%)',
-    paint: { metalness: 0.50, roughness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.04, env: 1.90 },
-    carbon: { metalness: 0.22, roughness: 0.30, clearcoat: 0.60, clearcoatRoughness: 0.14, env: 1.70 }
+    swatch: 'linear-gradient(135deg, #101514 0%, #4b555a 48%, #0a0d0d 100%)',
+    paint: { metalness: 0.45, roughness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.04, env: 2.15 },
+    carbon: { metalness: 0.22, roughness: 0.28, clearcoat: 0.65, clearcoatRoughness: 0.12, env: 1.75 },
+    weave: false
   },
   {
     id: 'satin',
     label: 'Satin',
-    swatch: 'linear-gradient(135deg, #2b3138 0%, #5c6570 50%, #23282e 100%)',
-    paint: { metalness: 0.28, roughness: 0.40, clearcoat: 0.18, clearcoatRoughness: 0.42, env: 1.22 },
-    carbon: { metalness: 0.16, roughness: 0.44, clearcoat: 0.14, clearcoatRoughness: 0.48, env: 1.15 }
+    swatch: 'linear-gradient(135deg, #222829 0%, #586164 50%, #1b2021 100%)',
+    paint: { metalness: 0.26, roughness: 0.40, clearcoat: 0.20, clearcoatRoughness: 0.40, env: 1.32 },
+    carbon: { metalness: 0.14, roughness: 0.44, clearcoat: 0.14, clearcoatRoughness: 0.46, env: 1.18 },
+    weave: false
   },
   {
     id: 'matte',
     label: 'Matte',
-    swatch: 'linear-gradient(135deg, #43484e 0%, #585e64 100%)',
-    paint: { metalness: 0.08, roughness: 0.74, clearcoat: 0.0, clearcoatRoughness: 1.0, env: 0.80 },
-    carbon: { metalness: 0.05, roughness: 0.70, clearcoat: 0.0, clearcoatRoughness: 1.0, env: 0.78 }
-  },
-  {
-    id: 'metallic',
-    label: 'Metallic',
-    swatch: 'linear-gradient(135deg, #2f3b4f 0%, #98abc4 46%, #1f2735 100%)',
-    paint: { metalness: 0.84, roughness: 0.19, clearcoat: 0.92, clearcoatRoughness: 0.07, env: 2.10 },
-    carbon: { metalness: 0.42, roughness: 0.28, clearcoat: 0.55, clearcoatRoughness: 0.16, env: 1.85 }
+    swatch: 'linear-gradient(135deg, #2f3435 0%, #424849 100%)',
+    paint: { metalness: 0.04, roughness: 0.80, clearcoat: 0.0, clearcoatRoughness: 1.0, env: 0.72 },
+    carbon: { metalness: 0.04, roughness: 0.76, clearcoat: 0.0, clearcoatRoughness: 1.0, env: 0.70 },
+    weave: false
   },
   {
     id: 'carbon',
     label: 'Carbon',
-    swatch: 'repeating-linear-gradient(45deg, #16181a 0 3px, #2b3035 3px 6px)',
-    paint: { metalness: 0.30, roughness: 0.28, clearcoat: 0.62, clearcoatRoughness: 0.14, env: 1.60 },
-    carbon: { metalness: 0.34, roughness: 0.20, clearcoat: 0.90, clearcoatRoughness: 0.08, env: 2.15 }
+    swatch: 'repeating-linear-gradient(45deg, #111516 0 3px, #2b3235 3px 6px)',
+    paint: { metalness: 0.36, roughness: 0.22, clearcoat: 0.88, clearcoatRoughness: 0.09, env: 2.20 },
+    carbon: { metalness: 0.38, roughness: 0.19, clearcoat: 0.94, clearcoatRoughness: 0.07, env: 2.25 },
+    weave: true
   }
 ];

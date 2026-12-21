@@ -10,7 +10,7 @@ import {
   makeFluidGradMat,
   makeFxMat
 } from './shaders.js';
-import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disposeModel } from './rig.js';
+import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTextures, placeCar, disposeModel } from './rig.js';
 
 (async function () {
   document.documentElement.classList.add('js');
@@ -84,8 +84,12 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     env: parseFloat(params.get('env') || String(CFG_DEFAULTS.env)),
     camDist: parseFloat(params.get('cam') || String(CFG_DEFAULTS.camDist)),
     camY: parseFloat(params.get('camy') || String(CFG_DEFAULTS.camY)),
+    livery: params.get('livery') === 'original' ? 'original' : CFG_DEFAULTS.LIVERY,
+    neutralColor: CFG_DEFAULTS.NEUTRAL_COLOR,
     CONTACT_URL: CFG_DEFAULTS.CONTACT_URL
   };
+  const weaveTex = CFG.livery === 'neutral' ? createWeaveTextures() : null;
+  const neutralCol = new THREE.Color(CFG.neutralColor);
   const L = CFG.length;
   const WIRE_LEN = 7.4;
   const CAM_MIN = 3.2, CAM_MAX = 14.5;
@@ -278,12 +282,21 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   const triggerSwapGlitch = (durMs) => { swapGlitchDur = durMs || 220; swapGlitchStartMs = performance.now(); swapGlitch = 0.85; };
   const triggerIntroPulse = () => { introPulseStartMs = performance.now(); introPulse = 0; };
 
-  function applyFinishImmediate(state) {
+  function applyFinishImmediate(state, useWeave) {
     paintMats.forEach((m) => {
       m.metalness = state.paint.metalness;
       m.roughness = state.paint.roughness;
       if (m.isMeshPhysicalMaterial) { m.clearcoat = state.paint.clearcoat; m.clearcoatRoughness = state.paint.clearcoatRoughness; }
       m.envMapIntensity = state.paint.env * CFG.env;
+      if (CFG.livery === 'neutral' && weaveTex && useWeave !== undefined) {
+        const wantMap = useWeave ? weaveTex.map : null;
+        const wantBump = useWeave ? weaveTex.bump : null;
+        if (m.map !== wantMap || m.bumpMap !== wantBump) {
+          m.map = wantMap; m.bumpMap = wantBump; m.bumpScale = useWeave ? 0.014 : 0;
+          if (useWeave) m.color.setHex(0xffffff); else m.color.copy(neutralCol);
+          m.needsUpdate = true;
+        }
+      }
     });
     carbonMats.forEach((m) => {
       m.metalness = state.carbon.metalness;
@@ -303,18 +316,19 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       btn.setAttribute('aria-checked', String(on));
       btn.tabIndex = on ? 0 : -1;
     });
-    if (!instant) {
+    if (!instant && !reduce) {
       finishFrom = { paint: { ...finishState.paint }, carbon: { ...finishState.carbon } };
       finishTo = { paint: { ...f.paint }, carbon: { ...f.carbon } };
       finishStartMs = performance.now();
-      swapGlitch = Math.max(swapGlitch, 0.85);
-      triggerSwapGlitch();
+      applyFinishImmediate(finishState, Boolean(f.weave));
+      triggerSwapGlitch(220);
       try { history.replaceState(null, '', '#finish=' + f.id); } catch (_) {}
       kickFrame();
     } else {
       finishState = { paint: { ...f.paint }, carbon: { ...f.carbon } };
       finishFrom = finishTo = null;
-      applyFinishImmediate(finishState);
+      applyFinishImmediate(finishState, Boolean(f.weave));
+      if (!instant) try { history.replaceState(null, '', '#finish=' + f.id); } catch (_) {}
     }
   }
 
@@ -1166,17 +1180,18 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       }
     }
 
-    // 600 ms smooth finish lerp
+    // Finish lerp eased with the exact same damped spring as the bar (spring(11, .74))
     if (finishFrom && finishTo) {
-      const fp = clamp((now - finishStartMs) / 600, 0, 1);
-      const fe = sm(0, 1, fp);
+      const te = (now - finishStartMs) / 1000;
+      const done = te >= SPRING_SEC;
+      const fe = done ? 1 : springEval(SPRING_W0, SPRING_Z, te);
       ['paint', 'carbon'].forEach((grp) => {
         ['metalness', 'roughness', 'clearcoat', 'clearcoatRoughness', 'env'].forEach((k) => {
           finishState[grp][k] = lerp(finishFrom[grp][k], finishTo[grp][k], fe);
         });
       });
-      applyFinishImmediate(finishState);
-      if (fp >= 1) { finishFrom = finishTo = null; }
+      applyFinishImmediate(finishState, Boolean(activeFinish.weave));
+      if (done) { finishFrom = finishTo = null; }
     }
     if (swapGlitchStartMs >= 0) {
       const gp = (now - swapGlitchStartMs) / swapGlitchDur;
@@ -1312,7 +1327,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       const tmpSamples = [];
       const info = placeCar(fullRoot, null, tmpSamples, renderer, CFG, isLowEnd, savedPlacement);
       paintMats = info.paintMats; carbonMats = info.carbonMats;
-      applyFinishImmediate(finishState);
+      applyFinishImmediate(finishState, Boolean(activeFinish.weave));
       // Pre-upload every texture & pre-compile shaders off-scene BEFORE swap frame -> zero frame hitch or double-draw!
       info.allTextures.forEach((tex) => { if (renderer.initTexture) renderer.initTexture(tex); });
       const compileScene = new THREE.Scene();

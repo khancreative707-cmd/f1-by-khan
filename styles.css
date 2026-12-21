@@ -196,7 +196,7 @@ body {
   transition: opacity 1.15s cubic-bezier(.16, 1, .3, 1), color .45s ease;
   z-index: 2;
 }
-.stage.dropping .chrome, .stage.dropping .ctrl-bar, .stage.dropping .hint { opacity: 0; pointer-events: none; }
+.stage.dropping .chrome, .stage.dropping .dock-wrap, .stage.dropping .hint { opacity: 0; pointer-events: none; }
 .chrome > * { position: absolute; bottom: 0; white-space: nowrap; }
 .mark {
   left: max(30px, env(safe-area-inset-left, 0px), 4.8%);
@@ -207,57 +207,154 @@ body {
 .line { right: calc(max(30px, env(safe-area-inset-right, 0px), 4.8%) + 78px); opacity: .70; }
 .year { right: max(30px, env(safe-area-inset-right, 0px), 4.8%); opacity: .70; }
 
-/* Floating high-contrast stadium navigation dock (dark capsule + white emblem circle + white action pill) */
-.ctrl-bar {
-  position: absolute; left: 50%; bottom: 3.4%; transform: translateX(-50%);
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px;
-  background: var(--dock-bg);
-  border: 1px solid var(--dock-line);
-  box-shadow: var(--dock-shadow);
-  border-radius: 999px;
-  z-index: 3;
-  transition: opacity .9s cubic-bezier(.16, 1, .3, 1), background-color .45s ease, border-color .45s ease, box-shadow .45s ease;
-  max-width: calc(100% - 24px);
+/* ---------- ported nav-reference bar (exact durations, easings, sizes, colours & radii) ---------- */
+:root {
+  --font-ui: "Manrope", "Helvetica Neue", Arial, sans-serif;
+  --dock-dur: 520ms;
+  --dock-ease: cubic-bezier(.2, .8, .2, 1);
 }
-.dock-links {
-  display: inline-flex; align-items: center; gap: 1px;
-  padding: 0 4px;
+.dock-pulse {
+  position: absolute; left: 50%; top: 48%; width: min(46%, 340px); aspect-ratio: 4 / 5;
+  translate: -50% -50%; border: 1px solid #8cd1bd; opacity: 0; pointer-events: none; z-index: 2;
 }
-.ctrl-bar button {
-  appearance: none; border: 0; background: transparent; color: var(--dock-ink);
-  font: 500 12px / 1 var(--font-sans); letter-spacing: -.005em;
-  padding: 8px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap;
-  transition: color .2s ease, background-color .22s ease, transform .18s ease;
+.dock-pulse.go { animation: dockPulse 760ms var(--dock-ease); }
+@keyframes dockPulse { 0% { opacity: 0; scale: .92; } 25% { opacity: 1; } 100% { opacity: 0; scale: 1.03; } }
+
+.dock-wrap {
+  position: absolute; left: 0; right: 0; bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  margin-inline: auto; width: max-content; max-width: calc(100% - 24px);
+  z-index: 3; transition: opacity 1.15s cubic-bezier(.16, 1, .3, 1);
 }
-.ctrl-bar button:hover { color: var(--dock-ink-hi); }
-.ctrl-bar button:focus-visible { outline: 2px solid var(--mint); outline-offset: 1px; }
-.ctrl-bar .dock-links button.active { background: var(--dock-active-bg); color: var(--dock-ink-hi); }
-.ctrl-bar .dock-icon { padding: 8px 7px; font-size: 13px; }
-.ctrl-bar .dock-home {
-  width: 34px; height: 34px; padding: 0; flex-shrink: 0;
-  display: grid; place-items: center; border-radius: 50%;
-  background: var(--dock-circle-bg); color: var(--dock-circle-ink);
+.dock, .dock-pop {
+  --dock-paper: #fcfcfc; --dock-paper-fade: #eeeeee; --dock-ink: #101514; --dock-ink-soft: #4b514f;
+  --dock-rule: #d6d8d7; --dock-mint: #8cd1bd; --dock-mint-ink: #2f7f69; --charcoal: #151b1a;
+  --r-dock: 999px; --r-in: 999px;
+  --bg: var(--charcoal); --edge: rgba(255,255,255,.07);
+  --tx: rgba(252,252,252,.62); --tx-hi: #fcfcfc;
+  --ind: var(--dock-mint); --ind-tx: var(--dock-ink); --bd-bg: var(--dock-ink); --bd-tx: var(--dock-mint);
+  --chip: var(--dock-paper); --chip-tx: var(--dock-ink); --chip-on: var(--dock-mint);
+  --dial-edge: rgba(255,255,255,.16); --dial-bg: rgba(255,255,255,.06); --needle: var(--dock-mint); --focus: var(--dock-mint);
+  --div: rgba(255,255,255,.12);
+  display: flex; align-items: center; gap: 6px; padding: 6px;
+  background: var(--bg); border-radius: var(--r-dock);
+  box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgba(16,21,20,.18), 0 22px 44px -20px rgba(16,21,20,.5);
+  font-family: var(--font-ui);
+  transition: opacity 600ms ease, translate 600ms var(--dock-ease), background-color 300ms ease, border-radius 300ms ease;
 }
-.ctrl-bar .dock-home:hover { color: var(--dock-circle-ink); transform: scale(1.05); }
-.ctrl-bar .dock-cta {
-  height: 34px; padding: 0 16px; flex-shrink: 0; border-radius: 999px;
-  background: var(--dock-circle-bg); color: var(--dock-circle-ink);
-  font-weight: 600; font-size: 12px; letter-spacing: -.01em;
+.dock {
+  position: relative;
+  animation: dockIn 900ms var(--dock-ease) 500ms both;
 }
-.ctrl-bar .dock-cta:hover { color: var(--dock-circle-ink); transform: translateY(-0.5px); filter: brightness(.96); }
-.ctrl-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, .14); margin: 0 5px; flex-shrink: 0; }
+.dock[data-tone="paper"], .dock-pop[data-tone="paper"] {
+  --bg: #fff; --edge: var(--dock-rule);
+  --tx: var(--dock-ink-soft); --tx-hi: var(--dock-ink);
+  --ind: var(--dock-ink); --ind-tx: var(--dock-paper); --bd-bg: var(--dock-mint); --bd-tx: var(--dock-ink);
+  --chip: var(--dock-ink); --chip-tx: var(--dock-paper); --chip-on: var(--dock-mint);
+  --dial-edge: var(--dock-rule); --dial-bg: var(--dock-paper-fade); --needle: var(--dock-ink); --focus: var(--dock-mint-ink);
+  --div: var(--dock-rule);
+  box-shadow: 0 0 0 1px var(--dock-rule), 0 1px 2px rgba(16,21,20,.08), 0 22px 44px -22px rgba(16,21,20,.35);
+}
+.dock[data-corner="soft"], .dock-pop[data-corner="soft"] { --r-dock: 18px; --r-in: 12px; }
+.dock.idle { opacity: .4; translate: 0 4px; }
+@keyframes dockIn { from { opacity: 0; transform: translateY(28px) scale(.98); } to { opacity: 1; transform: none; } }
+
+.dial, .chip, .tab, .layers-btn {
+  position: relative; font: inherit; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+/* Extend touch target to >= 44 px without changing visuals */
+.dial::after, .chip::after, .layers-btn::after, .tab::after {
+  content: ""; position: absolute; inset: -4px;
+}
+.dock .tab::after { inset: -4px 0; }
+.dial:focus-visible, .chip:focus-visible, .tab:focus-visible, .layers-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.dial, .layers-btn {
+  flex: none; width: 40px; height: 40px; border-radius: var(--r-in); background: var(--dial-bg); box-shadow: inset 0 0 0 1px var(--dial-edge);
+  color: var(--tx-hi); display: grid; place-items: center; transition: box-shadow 200ms ease, border-radius 300ms ease, color 200ms ease;
+}
+.dial:hover, .layers-btn:hover { box-shadow: inset 0 0 0 1px var(--needle); }
+.layers-btn[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--needle); color: var(--needle); }
+.dial svg { width: 26px; height: 26px; overflow: visible; }
+.layers-btn svg { width: 16px; height: 16px; }
+.dial .ticks line { stroke: var(--tx); stroke-width: 1; opacity: .55; }
+.dial .needle { transform-origin: 13px 13px; rotate: var(--roll, 0deg); transition: rotate var(--dock-dur) var(--dock-ease); }
+.dial .needle line { stroke: var(--needle); stroke-width: 1.6; stroke-linecap: round; }
+.dial .hub { fill: var(--needle); }
+
+.dock-div { flex: none; width: 1px; height: 20px; background: var(--div); }
+.layers-btn { display: none; }
+
+.views { position: relative; display: flex; border-radius: var(--r-in); }
+.row { display: flex; }
+.tab {
+  flex: none; height: 40px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: transparent;
+  color: var(--tx); border-radius: var(--r-in); font-weight: 600; font-size: 14px; letter-spacing: -.005em; white-space: nowrap;
+  transition: width var(--dock-dur) var(--dock-ease), color 200ms ease;
+}
+.row.base .tab:hover { color: var(--tx-hi); }
+.tab .lb { display: block; transition: scale 200ms var(--dock-ease); }
+.tab:active .lb { scale: .95; }
+.bd {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--bd-bg); color: var(--bd-tx);
+  font: 500 11px/1 var(--font-mono); max-width: 0; margin-left: 0; opacity: 0; scale: .4; overflow: hidden;
+  transition: max-width var(--dock-dur) var(--dock-ease), margin-left var(--dock-dur) var(--dock-ease), opacity 260ms ease, scale var(--dock-dur) var(--dock-ease);
+}
+.tab.on .bd { max-width: 22px; margin-left: 8px; opacity: 1; scale: 1; }
+.ind {
+  position: absolute; left: 0; top: 0; height: 100%; overflow: hidden; pointer-events: none; border-radius: var(--r-in);
+  background: var(--ind); color: var(--ind-tx);
+  transition: transform var(--dock-dur) var(--dock-ease), width var(--dock-dur) var(--dock-ease), scale 160ms ease;
+}
+.views.press .ind { scale: .97 .92; }
+.ind-in { position: absolute; left: 0; top: 0; height: 100%; transition: transform var(--dock-dur) var(--dock-ease); }
+.ind .tab { color: var(--ind-tx); }
+
+.chip {
+  flex: none; height: 40px; border-radius: var(--r-in); background: var(--chip); color: var(--chip-tx);
+  display: flex; align-items: center; gap: 8px; padding: 0 16px 0 14px; font-weight: 600; font-size: 14px; letter-spacing: -.005em; white-space: nowrap; overflow: visible;
+  transition: width var(--dock-dur) var(--dock-ease), background-color 260ms ease, color 260ms ease;
+}
+.chip:active { scale: .97; }
+.chip[aria-pressed="true"] { background: var(--chip-on); color: var(--dock-ink); }
+.chip .ic { position: relative; flex: none; width: 16px; height: 16px; }
+.chip .ic svg { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 240ms ease, rotate var(--dock-dur) var(--dock-ease), scale var(--dock-dur) var(--dock-ease); }
+.chip .ic .x { opacity: 0; rotate: -90deg; scale: .6; }
+.chip[aria-pressed="true"] .ic .lp { opacity: 0; rotate: 90deg; scale: .6; }
+.chip[aria-pressed="true"] .ic .x { opacity: 1; rotate: 0deg; scale: 1; }
+.chip .tx { display: grid; overflow: hidden; }
+.chip .tx span { grid-area: 1 / 1; transition: opacity 240ms ease, translate var(--dock-dur) var(--dock-ease); }
+.chip .tx .b { opacity: 0; translate: 0 8px; }
+.chip[aria-pressed="true"] .tx .a { opacity: 0; translate: 0 -8px; }
+.chip[aria-pressed="true"] .tx .b { opacity: 1; translate: 0 0; }
+
+/* Compact pill popover for the 3 scene extras (right-aligned above layers button, clears finish swatches) */
+.dock-pop {
+  position: absolute; right: 0; bottom: calc(100% + 10px);
+  translate: 0 10px; scale: .98; opacity: 0; pointer-events: none;
+  transform-origin: bottom right;
+  transition: opacity var(--dock-dur) var(--dock-ease), translate var(--dock-dur) var(--dock-ease), scale var(--dock-dur) var(--dock-ease);
+}
+.dock-pop.open { translate: 0 0; scale: 1; opacity: 1; pointer-events: auto; }
+.dock-pop .tab { height: 36px; font-size: 13px; }
+.dock-pop .bd { display: none; }
+
+/* Compact dock (triggered by measurement, never fixed breakpoint) */
+.dock.compact .dock-div, .dock.compact .extras-seg { display: none; }
+.dock.compact .layers-btn { display: grid; width: 36px; height: 36px; }
+.dock.compact .dial { width: 36px; height: 36px; }
+.dock.compact .tab { height: 36px; font-size: 13px; }
+.dock.compact .chip { padding: 0; justify-content: center; height: 36px; width: 36px !important; }
+.dock.compact .chip .tx { display: none; }
+.dock.compact .bd { display: none; }
+.no-anim, .no-anim * { transition: none !important; }
 
 .hint {
-  position: absolute; left: 0; right: 0; bottom: 1.0%; text-align: center;
-  color: var(--ink-soft); opacity: .44; pointer-events: none;
-  font: 400 max(7.5px, calc(var(--u) * 6.4 / 720)) var(--font-mono);
-  letter-spacing: .12em; text-transform: uppercase;
-  padding-inline: 16px;
-  transition: opacity .85s ease;
-  z-index: 2;
+  position: absolute; left: 0; right: 0; bottom: calc(9px + env(safe-area-inset-bottom, 0px)); text-align: center;
+  color: var(--ink-soft); pointer-events: none;
+  font: 400 9.5px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
+  padding-inline: 16px; transition: opacity 800ms ease; z-index: 2;
 }
-.stage.interacted .hint { opacity: .20; }
+.hint.gone { opacity: 0; }
 
 .fallback {
   position: absolute; inset: 0; display: none; place-items: center; padding: 24px;
@@ -345,42 +442,29 @@ footer {
 .js .reveal.pre { opacity: 0; transform: translateY(14px); }
 
 @media (max-width: 960px) {
-  .ctrl-bar { bottom: 9.2%; }
+  .dock-wrap { bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .dock-pop { right: -10px; }
 }
 @media (max-width: 720px) {
   section { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .cols { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .line { display: none; }
-  .chrome { bottom: 2.0%; }
+  .chrome { bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
   .beat-caption { top: max(22px, 3.6%); left: max(20px, env(safe-area-inset-left, 0px)); max-width: 39vw; font-size: 9px; line-height: 1.45; }
-  .ctrl-bar {
-    bottom: 5.4%; width: calc(100% - 24px); max-width: 680px;
-    padding: 4px; gap: 4px; border-radius: 999px; flex-wrap: nowrap;
-  }
-  .dock-links {
-    flex: 1; min-width: 0; flex-wrap: nowrap; justify-content: flex-start;
-    overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
-    gap: 1px; padding: 0 2px;
-    mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
-    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
-  }
-  .dock-links::-webkit-scrollbar { display: none; }
-  .ctrl-bar button { padding: 7px 8px; font-size: 11px; flex-shrink: 0; }
-  .ctrl-bar .dock-icon { padding: 7px 6px; font-size: 12px; }
-  .ctrl-bar .dock-home { width: 32px; height: 32px; }
-  .ctrl-bar .dock-home svg { width: 15px; height: 15px; }
-  .ctrl-bar .dock-cta { height: 32px; padding: 0 12px; font-size: 11px; }
-  .finish-bar { left: max(20px, env(safe-area-inset-left, 0px)); bottom: calc(5.4% + 56px); gap: 7px; }
+  .dock-wrap { bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .dock-pop { right: -10px; }
+  .finish-bar { left: max(20px, env(safe-area-inset-left, 0px)); bottom: calc(104px + env(safe-area-inset-bottom, 0px)); gap: 7px; }
   .finish-swatch { width: 15px; height: 15px; }
   .mark { left: max(20px, env(safe-area-inset-left, 0px)); }
   .year { right: max(20px, env(safe-area-inset-right, 0px)); }
-  .ctrl-sep { display: block; height: 12px; margin: 0 3px; }
   .hint { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
+  :root { --dock-dur: 1ms; }
   .story-wrap { height: 100svh; }
   .stage { position: relative; }
   .reveal { transition: none; }
+  .dock, .dock *, .dock-pop, .dock-pop *, .dock-pulse.go { animation: none !important; transition: none !important; }
   .tire-wheel, .tire-streaks span { animation: none; }
   .tire-streaks { display: none; }
 }

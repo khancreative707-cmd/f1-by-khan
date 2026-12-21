@@ -242,6 +242,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
     });
+    if (typeof syncMoodUI === 'function') syncMoodUI(name);
     const m = MOODS[name];
     if (instant || !changed || reduce) {
       moodFrom = moodTo = null; moodPulse = 0; fx.uniforms.uMoodPulse.value = 0;
@@ -272,9 +273,9 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   };
   let finishFrom = null, finishTo = null, finishStartMs = 0;
   let paintMats = [], carbonMats = [];
-  let swapGlitch = 0, swapGlitchStartMs = -1; // short wall-clock glitch envelope (220 ms) fired on proxy->full swap & finish change
+  let swapGlitch = 0, swapGlitchStartMs = -1, swapGlitchDur = 220; // short wall-clock glitch envelope
   let introPulseStartMs = -1;
-  const triggerSwapGlitch = () => { swapGlitchStartMs = performance.now(); swapGlitch = 0.85; };
+  const triggerSwapGlitch = (durMs) => { swapGlitchDur = durMs || 220; swapGlitchStartMs = performance.now(); swapGlitch = 0.85; };
   const triggerIntroPulse = () => { introPulseStartMs = performance.now(); introPulse = 0; };
 
   function applyFinishImmediate(state) {
@@ -574,49 +575,339 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     };
   }
 
+  /* ---------- ported nav-reference dock: damped spring, reusable createSegment, measurement-based compact ---------- */
+  const DOCK_VIEWS = [
+    { id: 'side', label: 'Side', roll: 90 },
+    { id: '34', label: '\u00be', roll: 45 },
+    { id: 'roof', label: 'Roof', roll: 0 },
+    { id: 'nose', label: 'Nose', roll: -28 }
+  ];
+  const DOCK_EXTRAS = [
+    { id: 'studio', label: 'Studio' },
+    { id: 'carbon', label: 'Night' }, // renamed from "Carbon" to avoid collision with the "Carbon" paint finish
+    { id: 'tunnel', label: 'Tunnel' }
+  ];
+  const SPRING_W0 = 11, SPRING_Z = 0.74;
+  function springEval(w0, z, t) {
+    const wd = w0 * Math.sqrt(1 - z * z);
+    return 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + (z * w0 / wd) * Math.sin(wd * t));
+  }
+  function sampleSpring(w0, z) {
+    let T = 0.2;
+    for (; T < 2; T += 0.01) {
+      let ok = true;
+      for (let s = T; s < T + 0.15; s += 0.01) if (Math.abs(1 - springEval(w0, z, s)) > 0.002) { ok = false; break; }
+      if (ok) break;
+    }
+    const n = 44, pts = [];
+    for (let i = 0; i <= n; i++) pts.push(+springEval(w0, z, T * i / n).toFixed(4));
+    pts[n] = 1;
+    return { ms: Math.round(T * 1000), sec: T, css: 'linear(' + pts.join(', ') + ')' };
+  }
+  let DOCK_SPRING = null;
+  try {
+    if (!reduce && window.CSS && CSS.supports('transition-timing-function', 'linear(0, 1)')) {
+      DOCK_SPRING = sampleSpring(SPRING_W0, SPRING_Z);
+      document.documentElement.style.setProperty('--dock-ease', DOCK_SPRING.css);
+      document.documentElement.style.setProperty('--dock-dur', DOCK_SPRING.ms + 'ms');
+    }
+  } catch (_) {}
+  const SPRING_MS = DOCK_SPRING ? DOCK_SPRING.ms : 520;
+  const SPRING_SEC = DOCK_SPRING ? DOCK_SPRING.sec : 0.52;
+
+  const dockEl = document.getElementById('dock');
+  const dockWrap = document.getElementById('dockWrap');
+  const dockPulse = document.getElementById('dockPulse');
+  const dockDial = document.getElementById('dockDial');
+  const dockNeedle = document.getElementById('dockNeedle');
+  const dockChip = document.getElementById('dockChip');
+  const btnLayers = document.getElementById('btnLayers');
+  const extrasPop = document.getElementById('extrasPop');
+  const hintEl = document.getElementById('hint');
+  const measureCtx = document.createElement('canvas').getContext('2d');
+
+  function fireDockPulse() {
+    if (!dockPulse) return;
+    dockPulse.classList.remove('go'); void dockPulse.offsetWidth; dockPulse.classList.add('go');
+  }
+
+  // Reusable segmented control (used for views, inline extras, and compact extras popover)
+  function createSegment(rootEl, items, opts, onChange) {
+    const badgeStart = opts.badgeStart || 1;
+    const hideBadges = Boolean(opts.hideBadges);
+    const tabHTML = (it, i, clone) => (
+      '<' + (clone ? 'span' : `button type="button" role="radio" aria-checked="false" tabindex="-1" data-i="${i}"`) +
+      ' class="tab"' + (clone ? ' aria-hidden="true"' : '') + '>' +
+      `<span class="lb">${it.label}</span>` +
+      (hideBadges ? '' : `<span class="bd">${badgeStart + i}</span>`) +
+      '</' + (clone ? 'span' : 'button') + '>'
+    );
+    rootEl.innerHTML =
+      `<div class="row base">${items.map((it, i) => tabHTML(it, i, false)).join('')}</div>` +
+      `<div class="ind" aria-hidden="true"><div class="ind-in"><div class="row">${items.map((it, i) => tabHTML(it, i, true)).join('')}</div></div></div>`;
+    const rowBase = rootEl.querySelector('.row.base');
+    const rowClone = rootEl.querySelector('.ind .row');
+    const ind = rootEl.querySelector('.ind');
+    const indIn = rootEl.querySelector('.ind-in');
+    const tabs = Array.prototype.slice.call(rowBase.children);
+    const clones = Array.prototype.slice.call(rowClone.children);
+    let activeIdx = 0, textW = items.map(() => 24);
+
+    function measure(compactFont) {
+      const cs = getComputedStyle(tabs[0]);
+      const sz = compactFont ? '13px' : '14px';
+      measureCtx.font = `${cs.fontWeight} ${sz} ${cs.fontFamily}`;
+      textW = items.map((it) => Math.ceil(measureCtx.measureText(it.label).width));
+    }
+    function getNaturalWidth() {
+      // Natural desktop width (always measure with 14px + 18px pad + one active badge 30px)
+      const cs = getComputedStyle(tabs[0]);
+      measureCtx.font = `${cs.fontWeight} 14px ${cs.fontFamily}`;
+      const base = items.reduce((sum, it) => sum + Math.ceil(measureCtx.measureText(it.label).width) + 36, 0);
+      return base + (hideBadges ? 0 : 30);
+    }
+    function layout(compact) {
+      const pad = compact ? 12 : 18;
+      const badge = (compact || hideBadges) ? 0 : 30;
+      let x = 0;
+      const ws = items.map((_, i) => textW[i] + pad * 2 + (i === activeIdx ? badge : 0));
+      ws.forEach((w, i) => {
+        tabs[i].style.width = w + 'px'; clones[i].style.width = w + 'px';
+        if (i < activeIdx) x += w;
+      });
+      const total = ws.reduce((a, b) => a + b, 0);
+      ind.style.width = ws[activeIdx] + 'px';
+      ind.style.transform = `translateX(${x}px)`;
+      indIn.style.width = total + 'px';
+      indIn.style.transform = `translateX(${-x}px)`;
+    }
+    function paint() {
+      tabs.forEach((t, i) => {
+        const on = i === activeIdx;
+        t.classList.toggle('on', on); clones[i].classList.toggle('on', on);
+        t.setAttribute('aria-checked', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+      });
+    }
+    function setActive(i, silent) {
+      if (i < 0 || i >= items.length) return;
+      activeIdx = i; paint();
+      layout(Boolean(opts.forceCompact) || dockEl.classList.contains('compact'));
+      if (!silent && onChange) onChange(items[i], i);
+    }
+    rowBase.addEventListener('click', (e) => {
+      const b = e.target.closest('.tab'); if (!b) return;
+      const idx = +b.getAttribute('data-i');
+      if (idx === activeIdx && !opts.allowReselect) return;
+      setActive(idx, false);
+    });
+    rowBase.addEventListener('keydown', (e) => {
+      const k = e.key, n = items.length;
+      let to = null;
+      if (k === 'ArrowRight' || k === 'ArrowDown') to = (activeIdx + 1) % n;
+      if (k === 'ArrowLeft' || k === 'ArrowUp') to = (activeIdx + n - 1) % n;
+      if (to !== null) { e.preventDefault(); e.stopPropagation(); setActive(to, false); tabs[to].focus(); }
+    });
+    rootEl.addEventListener('pointerdown', () => rootEl.classList.add('press'));
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => rootEl.addEventListener(ev, () => rootEl.classList.remove('press')));
+    paint();
+    return { el: rootEl, tabs, measure, layout, setActive, getActive: () => activeIdx, getNaturalWidth };
+  }
+
   const VIEW_PRESETS = {
     side: { angle: PI / 2, cam: CFG.camDist, pan: CFG.camY },
     '34': { angle: PI / 4, cam: 12.6, pan: CFG.camY },
     roof: { angle: 0, cam: CFG.camDist, pan: CFG.camY },
     nose: { angle: 0, cam: 5.0, pan: 1.05 }
   };
+  let camTween = null, detailOn = false, detailPrevD = null, detailPrevY = null;
+  let extrasOpen = false, extrasCloseTimer = null;
+  const chipTextW = { a: 0, b: 0 };
+
+  function startCamTween(toOff, toD, toY, toX) {
+    if (reduce) {
+      camTween = null;
+      targetOffset = offset = toOff; targetCamD = camD = toD; targetCamY = camYNow = toY; targetCamX = camXNow = toX;
+      return;
+    }
+    camTween = {
+      startMs: performance.now(),
+      fromOff: offset, toOff, fromD: camD, toD, fromY: camYNow, toY, fromX: camXNow, toX
+    };
+    targetOffset = toOff; targetCamD = toD; targetCamY = toY; targetCamX = toX;
+  }
+
+  function setNeedle(deg) {
+    dockEl.style.setProperty('--roll', deg + 'deg');
+    dockNeedle.style.setProperty('--roll', deg + 'deg');
+  }
+
+  const viewsSeg = createSegment(document.getElementById('viewsSeg'), DOCK_VIEWS, { badgeStart: 1, allowReselect: true }, (item) => {
+    goView(item.id, false);
+  });
+  const handleExtraSelect = (item) => {
+    applyMood(item.id);
+    fireDockPulse();
+    markInteract();
+  };
+  const extrasSeg = createSegment(document.getElementById('extrasSeg'), DOCK_EXTRAS, { badgeStart: 5 }, handleExtraSelect);
+  const extrasPopSeg = createSegment(document.getElementById('extrasPopSeg'), DOCK_EXTRAS, { badgeStart: 5, hideBadges: true, forceCompact: true }, (item) => {
+    handleExtraSelect(item);
+    clearTimeout(extrasCloseTimer);
+    extrasCloseTimer = setTimeout(() => setExtrasOpen(false, false), SPRING_MS + 40);
+  });
+
+  function syncMoodUI(name) {
+    const idx = DOCK_EXTRAS.findIndex((x) => x.id === name);
+    if (idx >= 0) { extrasSeg.setActive(idx, true); extrasPopSeg.setActive(idx, true); }
+  }
+  function measureDock() {
+    const compact = dockEl.classList.contains('compact');
+    viewsSeg.measure(compact); extrasSeg.measure(compact); extrasPopSeg.measure(true);
+    const cc = getComputedStyle(dockChip);
+    measureCtx.font = `${cc.fontWeight} 14px ${cc.fontFamily}`;
+    chipTextW.a = Math.ceil(measureCtx.measureText('Detail').width);
+    chipTextW.b = Math.ceil(measureCtx.measureText('Close').width);
+  }
+  function layoutDock() {
+    // Measurement-based compact switch (never a fixed breakpoint)
+    const avail = Math.max(200, stage.clientWidth - 24);
+    const naturalW = 12 + 40 + 6 + viewsSeg.getNaturalWidth() + 6 + 1 + 6 + extrasSeg.getNaturalWidth() + 6 + (16 + 14 + 8 + Math.max(chipTextW.a, chipTextW.b) + 16);
+    const compact = naturalW > avail;
+    dockEl.classList.toggle('compact', compact);
+    viewsSeg.measure(compact); extrasSeg.measure(compact); extrasPopSeg.measure(true);
+    viewsSeg.layout(compact); extrasSeg.layout(compact); extrasPopSeg.layout(true);
+    if (!compact) {
+      dockChip.style.width = (16 + 14 + 8 + (detailOn ? chipTextW.b : chipTextW.a) + 16) + 'px';
+      if (extrasOpen) setExtrasOpen(false, false);
+    } else {
+      dockChip.style.width = '';
+    }
+  }
+  function noAnimRun(fn) {
+    dockEl.classList.add('no-anim'); extrasPop.classList.add('no-anim');
+    fn();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      dockEl.classList.remove('no-anim'); extrasPop.classList.remove('no-anim');
+    }));
+  }
+
+  function setExtrasOpen(open, restoreFocus) {
+    extrasOpen = open;
+    clearTimeout(extrasCloseTimer);
+    btnLayers.setAttribute('aria-expanded', String(open));
+    extrasPop.classList.toggle('open', open);
+    extrasPop.setAttribute('aria-hidden', String(!open));
+    if (open) { extrasPopSeg.layout(true); wakeDock(); }
+    else if (restoreFocus) btnLayers.focus();
+  }
+  btnLayers.addEventListener('click', (e) => { e.stopPropagation(); setExtrasOpen(!extrasOpen, false); });
+  document.addEventListener('pointerdown', (e) => {
+    if (extrasOpen && !extrasPop.contains(e.target) && !btnLayers.contains(e.target)) setExtrasOpen(false, false);
+  });
+
+  function setDetail(on) {
+    if (on === detailOn) return;
+    detailOn = on;
+    dockChip.setAttribute('aria-pressed', String(on));
+    stage.setAttribute('data-detail', on ? 'on' : 'off');
+    loupeToggle = on;
+    if (on) {
+      detailPrevD = camD; detailPrevY = camYNow;
+      ptrX = (W / K) * 0.5; ptrY = 430;
+      const targetD = (!fullReady && !overrideFile) ? Math.max(10.8, 5.8) : 5.8;
+      startCamTween(offset, targetD, camYNow, camXNow);
+    } else {
+      const backD = detailPrevD !== null ? detailPrevD : defaultCamDist();
+      const backY = detailPrevY !== null ? detailPrevY : defaultCamY();
+      startCamTween(offset, backD, backY, 0);
+    }
+    layoutDock();
+    markInteract();
+  }
+  dockChip.addEventListener('click', () => setDetail(!detailOn));
+
+  function replayFromDock() {
+    const r = DOCK_VIEWS[viewsSeg.getActive()].roll;
+    try {
+      dockNeedle.animate(
+        [{ rotate: r + 'deg' }, { rotate: (r + 360) + 'deg' }],
+        { duration: reduce ? 1 : SPRING_MS * 1.5, easing: DOCK_SPRING ? DOCK_SPRING.css : 'cubic-bezier(.2,.8,.2,1)' }
+      );
+    } catch (_) {}
+    camTween = null; activeView = null; setViewBtn(null);
+    targetOffset = 0; offset = 0; vel = 0;
+    targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
+    if (detailOn) { detailOn = false; loupeToggle = false; dockChip.setAttribute('aria-pressed', 'false'); stage.setAttribute('data-detail', 'off'); layoutDock(); }
+    hasInteracted = false; fireDockPulse(); startDrop();
+  }
+  dockDial.addEventListener('click', replayFromDock);
+
   function goView(name, skipIdleMark) {
-    const baseLoopAng = timeline(loopT).angle;
+    const baseLoopAng = timeline(fixedT !== null ? fixedT : loopT).angle;
     if (name === 'reset') {
-      activeView = null; targetOffset = 0; vel = 0;
-      targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
+      activeView = null; vel = 0;
+      startCamTween(0, defaultCamDist(), defaultCamY(), 0);
       setViewBtn(null);
+      if (detailOn) { detailOn = false; loupeToggle = false; dockChip.setAttribute('aria-pressed', 'false'); stage.setAttribute('data-detail', 'off'); layoutDock(); }
       if (window.scrollY > 4) {
         if (lenis) lenis.scrollTo(0); else window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      if (!skipIdleMark) markInteract(); return;
+      if (!skipIdleMark) { fireDockPulse(); markInteract(); }
+      return;
     }
     const v = VIEW_PRESETS[name]; if (!v) return;
-    activeView = name; targetOffset = v.angle - baseLoopAng; vel = 0;
-    targetCamD = v.cam; targetCamY = v.pan; targetCamX = 0;
+    const vIdx = DOCK_VIEWS.findIndex((d) => d.id === name);
+    activeView = name; vel = 0;
     if (dropActive) { dropActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
-    setViewBtn(name); if (!skipIdleMark) markInteract();
+    if (vIdx >= 0) { viewsSeg.setActive(vIdx, true); setNeedle(DOCK_VIEWS[vIdx].roll); }
+    if (skipIdleMark) {
+      targetOffset = offset = v.angle - baseLoopAng;
+      targetCamD = camD = v.cam; targetCamY = camYNow = v.pan; targetCamX = camXNow = 0;
+    } else {
+      startCamTween(v.angle - baseLoopAng, v.cam, v.pan, 0);
+      fireDockPulse();
+      triggerSwapGlitch(180); // 180 ms short glitch burst, never replays intro
+      markInteract();
+    }
   }
   function setViewBtn(name) {
-    document.querySelectorAll('[data-view-btn]').forEach((b) => {
-      const on = b.getAttribute('data-view-btn') === name;
-      b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on));
-    });
+    const idx = DOCK_VIEWS.findIndex((d) => d.id === name);
+    if (idx >= 0) { viewsSeg.setActive(idx, true); setNeedle(DOCK_VIEWS[idx].roll); }
   }
 
-  document.querySelectorAll('[data-view-btn]').forEach((b) => b.addEventListener('click', () => goView(b.getAttribute('data-view-btn'))));
-  document.querySelectorAll('[data-mood-btn]').forEach((b) => b.addEventListener('click', () => { applyMood(b.getAttribute('data-mood-btn')); markInteract(); }));
-  document.getElementById('btnZoomIn').addEventListener('click', () => { targetCamD = clamp(targetCamD - 2.0, CAM_MIN, CAM_MAX); markInteract(); });
-  document.getElementById('btnZoomOut').addEventListener('click', () => { targetCamD = clamp(targetCamD + 2.0, CAM_MIN, CAM_MAX); if (targetCamD > 10.5) targetCamY = defaultCamY(); markInteract(); });
-  document.getElementById('btnLoupe').addEventListener('click', (e) => {
-    loupeToggle = !loupeToggle; e.currentTarget.classList.toggle('active', loupeToggle); e.currentTarget.setAttribute('aria-pressed', String(loupeToggle));
-    if (loupeToggle && ptrX < 0) { ptrX = (W / K) * 0.5; ptrY = 450; }
-    markInteract();
-  });
-  document.getElementById('btnReplay').addEventListener('click', () => {
-    activeView = null; setViewBtn(null); targetOffset = 0; offset = 0; vel = 0;
-    targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
-    hasInteracted = false; startDrop();
+  // Idle fade after 3.6 s (never fades while hovered, focused, or extras pill open)
+  let dockIdleT = null;
+  function wakeDock() {
+    dockEl.classList.remove('idle');
+    clearTimeout(dockIdleT);
+    dockIdleT = setTimeout(() => {
+      if (!dockEl.matches(':hover') && !dockEl.contains(document.activeElement) && !extrasOpen) dockEl.classList.add('idle');
+    }, 3600);
+  }
+  ['pointermove', 'pointerdown', 'keydown', 'touchstart', 'focusin'].forEach((ev) => document.addEventListener(ev, wakeDock, { passive: true }));
+
+  // First-visit-only hint line (fades after 7 s, never shown on repeat visits)
+  try {
+    if (!localStorage.getItem('f1bk_hint_seen') && hintEl) {
+      hintEl.classList.remove('gone');
+      localStorage.setItem('f1bk_hint_seen', '1');
+      setTimeout(() => hintEl.classList.add('gone'), 7000);
+    }
+  } catch (_) {}
+
+  // Init measurement, font-load re-measure, and resize re-measure
+  setNeedle(DOCK_VIEWS[0].roll);
+  syncMoodUI(currentMood);
+  noAnimRun(() => { measureDock(); layoutDock(); });
+  wakeDock();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => noAnimRun(() => { measureDock(); layoutDock(); }));
+  if (window.ResizeObserver) new ResizeObserver(() => noAnimRun(() => { measureDock(); layoutDock(); })).observe(stage);
+
+  // Double-click empty stage resets view
+  stage.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) return;
+    goView('reset');
   });
 
   stage.addEventListener('pointerenter', (e) => {
@@ -625,7 +916,8 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   });
   stage.addEventListener('pointerleave', () => { ptrInside = false; ptrHasPos = false; });
   stage.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.ctrl-bar, .finish-bar, .beat-cta')) return;
+    if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) return;
+    camTween = null;
     const pt = stageUv(e); dragging = true; lastX = e.clientX; lastY = e.clientY; vel = 0;
     ptrInside = true; ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
     ptrEnergy = 0;
@@ -648,7 +940,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
         pendXVel += clamp(du * 0.45, -0.035, 0.035); pendZVel += clamp(-dv * 0.16, -0.012, 0.012);
       }
     }
-    if (!e.target.closest('.ctrl-bar, .finish-bar, .beat-cta')) markInteract();
+    if (!e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) markInteract();
     if (dragging) {
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
@@ -668,7 +960,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag);
   stage.addEventListener('wheel', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) {
-      e.preventDefault(); targetCamD = clamp(targetCamD + e.deltaY * 0.012, CAM_MIN, CAM_MAX);
+      e.preventDefault(); camTween = null; targetCamD = clamp(targetCamD + e.deltaY * 0.012, CAM_MIN, CAM_MAX);
       if (targetCamD > 11.2) targetCamY += (defaultCamY() - targetCamY) * 0.25;
       markInteract();
     }
@@ -682,18 +974,33 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
   stage.addEventListener('touchmove', (e) => {
     if (e.touches.length === 2 && pinchDist > 0) {
       const nd = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      targetCamD = clamp(targetCamD - (nd - pinchDist) * 0.035, CAM_MIN, CAM_MAX);
+      camTween = null; targetCamD = clamp(targetCamD - (nd - pinchDist) * 0.035, CAM_MIN, CAM_MAX);
       pinchDist = nd; markInteract();
     }
   }, { passive: true });
   stage.addEventListener('touchend', () => { pinchDist = 0; }, { passive: true });
   window.addEventListener('keydown', (e) => {
-    if (e.target.closest && e.target.closest('.finish-bar')) return;
-    if (e.key === 'ArrowLeft') { targetOffset -= 0.22; vel = -0.02; pendXVel -= 0.045; setViewBtn(null); markInteract(); }
-    if (e.key === 'ArrowRight') { targetOffset += 0.22; vel = 0.02; pendXVel += 0.045; setViewBtn(null); markInteract(); }
-    if (e.key === 'ArrowUp' && targetCamD < 11.5) { e.preventDefault(); targetCamY = clamp(targetCamY + 0.25, -1.85, 1.85); markInteract(); }
-    if (e.key === 'ArrowDown' && targetCamD < 11.5) { e.preventDefault(); targetCamY = clamp(targetCamY - 0.25, -1.85, 1.85); markInteract(); }
-    if (e.key === '0' || e.key === 'r' || e.key === 'R') goView('reset');
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName))) return;
+    if (e.key === 'Escape' && extrasOpen) { e.preventDefault(); setExtrasOpen(false, true); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const lk = e.key.toLowerCase();
+    if (lk >= '1' && lk <= '4') { goView(DOCK_VIEWS[+lk - 1].id, false); return; }
+    if (lk >= '5' && lk <= '7') {
+      const ex = DOCK_EXTRAS[+lk - 5];
+      extrasSeg.setActive(+lk - 5, true); extrasPopSeg.setActive(+lk - 5, true);
+      handleExtraSelect(ex); return;
+    }
+    if (lk === 'd') { setDetail(!detailOn); return; }
+    if (lk === 'r') { replayFromDock(); return; }
+    if (e.key === '0') { goView('reset'); return; }
+    if (e.key === '+' || e.key === '=') { camTween = null; targetCamD = clamp(targetCamD - 2.0, CAM_MIN, CAM_MAX); markInteract(); return; }
+    if (e.key === '-' || e.key === '_') { camTween = null; targetCamD = clamp(targetCamD + 2.0, CAM_MIN, CAM_MAX); if (targetCamD > 10.5) targetCamY = defaultCamY(); markInteract(); return; }
+    if (t && t.closest && t.closest('.finish-bar, .dock-wrap')) return;
+    if (e.key === 'ArrowLeft') { camTween = null; targetOffset -= 0.22; vel = -0.02; pendXVel -= 0.045; setViewBtn(null); markInteract(); }
+    if (e.key === 'ArrowRight') { camTween = null; targetOffset += 0.22; vel = 0.02; pendXVel += 0.045; setViewBtn(null); markInteract(); }
+    if (e.key === 'ArrowUp' && targetCamD < 11.5) { e.preventDefault(); camTween = null; targetCamY = clamp(targetCamY + 0.25, -1.85, 1.85); markInteract(); }
+    if (e.key === 'ArrowDown' && targetCamD < 11.5) { e.preventDefault(); camTween = null; targetCamY = clamp(targetCamY - 0.25, -1.85, 1.85); markInteract(); }
     if (e.key === ' ') {
       if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
       e.preventDefault(); loupeKey = true; if (ptrX < 0) { ptrX = (W / K) * 0.5; ptrY = 450; } markInteract();
@@ -872,7 +1179,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
       if (fp >= 1) { finishFrom = finishTo = null; }
     }
     if (swapGlitchStartMs >= 0) {
-      const gp = (now - swapGlitchStartMs) / 220;
+      const gp = (now - swapGlitchStartMs) / swapGlitchDur;
       if (gp >= 1) { swapGlitch = 0; swapGlitchStartMs = -1; }
       else swapGlitch = 0.85 * (1 - gp);
     } else if (swapGlitch > 0) {
@@ -898,6 +1205,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     const isIdle = !hasInteracted || (!dragging && idleSec >= IDLE_DELAY);
 
     if (scrollingActive && !dragging) {
+      camTween = null;
       const b = evalBeats(scrollProgress);
       setCaption(b.cur);
       inCloseUp = Boolean(b.cur.needsFull);
@@ -925,21 +1233,38 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     fxMix += (targetFx - fxMix) * (1 - Math.exp(-(targetFx > fxMix ? 2.4 : 12.0) * dt));
     if (fxMix < 0.005) fxMix = 0; if (fxMix > 0.995) fxMix = 1;
 
-    if (!dragging) {
-      targetOffset += vel * (dt * 60); vel *= Math.pow(0.92, dt * 60);
-      if (Math.abs(vel) < 0.00005) vel = 0;
-      if (isIdle && hasInteracted && !scrollingActive) {
-        targetOffset *= Math.exp(-1.1 * dt);
-        targetCamD += (defaultCamDist() - targetCamD) * (1 - Math.exp(-0.9 * dt));
-        targetCamY += (defaultCamY() - targetCamY) * (1 - Math.exp(-0.9 * dt));
-        targetCamX *= Math.exp(-1.1 * dt);
-        if (activeView) { activeView = null; setViewBtn(null); }
+    if (camTween) {
+      const te = (now - camTween.startMs) / 1000;
+      if (te >= SPRING_SEC) {
+        offset = targetOffset = camTween.toOff;
+        camD = targetCamD = camTween.toD;
+        camYNow = targetCamY = camTween.toY;
+        camXNow = targetCamX = camTween.toX;
+        camTween = null;
+      } else {
+        const sp = springEval(SPRING_W0, SPRING_Z, te);
+        offset = lerp(camTween.fromOff, camTween.toOff, sp);
+        camD = lerp(camTween.fromD, camTween.toD, sp);
+        camYNow = lerp(camTween.fromY, camTween.toY, sp);
+        camXNow = lerp(camTween.fromX, camTween.toX, sp);
       }
+    } else {
+      if (!dragging) {
+        targetOffset += vel * (dt * 60); vel *= Math.pow(0.92, dt * 60);
+        if (Math.abs(vel) < 0.00005) vel = 0;
+        if (isIdle && hasInteracted && !scrollingActive) {
+          targetOffset *= Math.exp(-1.1 * dt);
+          targetCamD += (defaultCamDist() - targetCamD) * (1 - Math.exp(-0.9 * dt));
+          targetCamY += (defaultCamY() - targetCamY) * (1 - Math.exp(-0.9 * dt));
+          targetCamX *= Math.exp(-1.1 * dt);
+          if (activeView) { activeView = null; setViewBtn(null); }
+        }
+      }
+      offset += (targetOffset - offset) * (1 - Math.exp(-(dragging ? 20 : 12) * dt));
+      camD += (targetCamD - camD) * (1 - Math.exp(-9 * dt));
+      camXNow += (targetCamX - camXNow) * (1 - Math.exp(-9 * dt));
+      camYNow += (targetCamY - camYNow) * (1 - Math.exp(-9 * dt));
     }
-    offset += (targetOffset - offset) * (1 - Math.exp(-(dragging ? 20 : 12) * dt));
-    camD += (targetCamD - camD) * (1 - Math.exp(-9 * dt));
-    camXNow += (targetCamX - camXNow) * (1 - Math.exp(-9 * dt));
-    camYNow += (targetCamY - camYNow) * (1 - Math.exp(-9 * dt));
     fovNow += (targetFov - fovNow) * (1 - Math.exp(-9 * dt));
     if (Math.abs(targetOffset) < 0.0005 && Math.abs(offset) < 0.0005 && isIdle && !scrollingActive) { targetOffset = 0; offset = 0; }
 
@@ -970,7 +1295,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, placeCar, disp
     else if (msEma < 20 && scale < 1.0) { fastFrames++; slowFrames = 0; if (fastFrames > 60) { scale = Math.min(1.0, scale + 0.06); fastFrames = 0; resize(); } }
     else { slowFrames = 0; fastFrames = 0; }
 
-    const keepGoing = fixedT === null || dragging || dropActive || scrollingActive || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
+    const keepGoing = fixedT === null || dragging || dropActive || scrollingActive || camTween !== null || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
     if (keepGoing) requestAnimationFrame(frame); else frameRunning = false;
   }
 

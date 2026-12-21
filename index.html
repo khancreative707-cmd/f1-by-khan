@@ -26,7 +26,7 @@
   document.head.appendChild(l);
 })();
 </script>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Unbounded:wght@300;400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@500;600;700&family=Unbounded:wght@300;400&display=swap">
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -51,36 +51,43 @@
       <div class="finish-bar" id="finishBar" role="radiogroup" aria-label="Surface finish">
         <span class="finish-label" id="finishLabel">Gloss</span>
       </div>
-      <nav class="ctrl-bar" aria-label="Studio controls">
-        <button type="button" class="dock-home" id="btnHome" data-view-btn="reset" aria-label="Reset view and scroll to top" title="Reset &amp; top">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M6 1.5V7.5M10 1.5V7.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
-            <path d="M4.2 11.2C4.2 9.1 5.9 7.6 8 7.6C10.1 7.6 11.8 9.1 11.8 11.2L10.4 13.8H5.6L4.2 11.2Z" fill="currentColor"/>
-            <circle cx="8" cy="10.4" r="1.15" fill="var(--dock-circle-bg)"/>
-          </svg>
-        </button>
-        <div class="dock-links">
-          <button type="button" data-view-btn="side" aria-pressed="false">Side</button>
-          <button type="button" data-view-btn="34" aria-pressed="false">3/4</button>
-          <button type="button" data-view-btn="roof" aria-pressed="false">Roof</button>
-          <button type="button" data-view-btn="nose" aria-pressed="false">Nose</button>
-          <span class="ctrl-sep" aria-hidden="true"></span>
-          <button type="button" data-mood-btn="studio" class="active" aria-pressed="true">Studio</button>
-          <button type="button" data-mood-btn="carbon" aria-pressed="false">Carbon</button>
-          <button type="button" data-mood-btn="tunnel" aria-pressed="false">Tunnel</button>
-          <span class="ctrl-sep" aria-hidden="true"></span>
-          <button type="button" id="btnZoomOut" aria-label="Zoom out" class="dock-icon">&minus;</button>
-          <button type="button" id="btnZoomIn" aria-label="Zoom in" class="dock-icon">+</button>
-          <button type="button" id="btnLoupe" aria-pressed="false" title="Hold Space or toggle">Loupe</button>
+      <div class="dock-pulse" id="dockPulse" aria-hidden="true"></div>
+      <div class="dock-wrap" id="dockWrap">
+        <div class="dock-pop" id="extrasPop" data-tone="dark" data-corner="pill" role="region" aria-label="Scene selector" aria-hidden="true">
+          <div class="views" id="extrasPopSeg" role="radiogroup" aria-label="Scene"></div>
         </div>
-        <button type="button" class="dock-cta" id="btnReplay" title="Replay drop-in">Replay</button>
-      </nav>
+        <nav class="dock" id="dock" data-tone="dark" data-corner="pill" aria-label="Camera controls">
+          <button class="dial" id="dockDial" type="button" aria-label="Replay intro" title="Replay (R)">
+            <svg viewBox="0 0 26 26" aria-hidden="true">
+              <g class="ticks"><line x1="13" y1="1" x2="13" y2="4"/><line x1="25" y1="13" x2="22" y2="13"/><line x1="21.5" y1="4.5" x2="19.5" y2="6.5"/></g>
+              <g class="needle" id="dockNeedle"><line x1="13" y1="13" x2="13" y2="5.5"/></g>
+              <circle class="hub" cx="13" cy="13" r="1.9"/>
+            </svg>
+          </button>
+          <div class="views" id="viewsSeg" role="radiogroup" aria-label="Camera view"></div>
+          <span class="dock-div" id="dockDiv" aria-hidden="true"></span>
+          <div class="views extras-seg" id="extrasSeg" role="radiogroup" aria-label="Scene"></div>
+          <button class="layers-btn" id="btnLayers" type="button" aria-label="Scene options" aria-expanded="false" aria-controls="extrasPop" title="Scene">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2.6 14 6 8 9.4 2 6 8 2.6Z"/>
+              <path d="M2 10.1 8 13.5 14 10.1"/>
+            </svg>
+          </button>
+          <button class="chip" id="dockChip" type="button" aria-pressed="false" title="Detail (D)">
+            <span class="ic" aria-hidden="true">
+              <svg class="lp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="4.6"/><path d="M10.4 10.4 14 14"/></svg>
+              <svg class="x" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 3.5 12.5 12.5M12.5 3.5 3.5 12.5"/></svg>
+            </span>
+            <span class="tx"><span class="a">Detail</span><span class="b">Close</span></span>
+          </button>
+        </nav>
+      </div>
       <div class="chrome" aria-hidden="false">
         <span class="mark">F1 by Khan</span>
         <span class="line">Created with passion</span>
         <span class="year">&copy; 2026</span>
       </div>
-      <div class="hint" aria-hidden="true">Scroll &middot; Drag &middot; Space &middot; R</div>
+      <div class="hint gone" id="hint" aria-hidden="true">Drag &middot; Scroll &middot; 1&ndash;4 views &middot; 5&ndash;7 scene &middot; D detail &middot; R replay</div>
       <div class="fallback" id="fallback">This piece needs WebGL and the car model. Open the page in a recent desktop or mobile browser.</div>
     </div>
   </div>

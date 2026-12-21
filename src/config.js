@@ -138,6 +138,56 @@ export const HOTSPOTS = [
   }
 ];
 
+/* Volumetric studio smoke / vapour aura configuration — every tunable value lives here.
+   URL overrides: ?aura=mint|gold|crimson|on, ?auraT=<seconds> (freezes aura clock with ?t=). */
+export const AURA = {
+  preset: 'mint',                  // default colour preset ('mint' | 'gold' | 'crimson')
+  presets: {
+    mint: {
+      lit: '#dcece7',              // key-lit smoke crests (cool gallery mist)
+      mid: '#6e9f93',              // mid-density vapour (desaturated site mint)
+      shadow: '#23423c',           // deep self-shadowed folds (reads crisply on white paper)
+      rim: '#a6dcd0',              // subtle soft rim light tint on car edges
+      emberA: '#6aa99a',           // 80% drifting vapour motes
+      emberB: '#f38e26'            // 20% warm sparks (site scan-band orange)
+    },
+    gold: {
+      lit: '#f4ead6',
+      mid: '#b99357',
+      shadow: '#543c1d',
+      rim: '#f0cc80',
+      emberA: '#c99b4f',
+      emberB: '#f38e26'
+    },
+    crimson: {
+      lit: '#f0d8d4',
+      mid: '#a8534a',
+      shadow: '#4a1b16',
+      rim: '#e07a6e',
+      emberA: '#b84c41',
+      emberB: '#f38e26'
+    }
+  },
+  reach: 0.27,                     // smoke plume height/spread in car lengths
+  speed: 0.72,                     // upward smoke rise speed (calm, natural studio flow)
+  density: 0.88,                   // peak smoke opacity on white paper (0..1)
+  curl: 1.65,                      // domain-warp swirl strength (vortex curling off wings/wheels)
+  rimStrength: 0.55,               // subtle car-edge rim light intensity
+  darkenBg: 0.045,                 // very soft ambient haze behind plume (0..0.10)
+  embersDesktop: 1500,             // GPU-animated surface motes on desktop
+  embersMobile: 500,               // GPU-animated surface motes on mobile / low-end
+  timings: {
+    chargeSec: 0.70,               // mist gathers softly inward before release
+    igniteSec: 0.25,               // pressure burst 1.15 -> settle to 1.0
+    flashMs: 120,                  // single soft atmospheric flash (<= 18% opacity)
+    shockwaveMs: 700,              // thin 1 px expanding vapour ring
+    shakeMs: 150,                  // subtle 1-2 px micro-shake on ignite (desktop only)
+    decaySec: 1.20                 // smoke lifts and dissipates cleanly to 0
+  },
+  stage: 'in-place',               // 'in-place' (no theme flip)
+  trigger: 'A'                     // keyboard shortcut toggling smoke aura
+};
+
 /* Four neutral paint finishes. With LIVERY: 'neutral', body paint maps are replaced with NEUTRAL_COLOR (#101514)
    and separate decal/number meshes are hidden; Carbon applies a crisp procedural twill weave to the body panels.
    With ?livery=original, baked livery textures are left untouched and only surface parameters shift. */

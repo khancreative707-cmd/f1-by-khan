@@ -14,8 +14,8 @@ Serves at `http://localhost:5173` (using `serve.json` with `Cache-Control: publi
 
 - `index.html` — Semantic shell, conditional proxy preload, top progress hairline, sticky `.story-wrap`, `#proof` measured section, importmap.
 - `styles.css` — Full-screen sticky `100svh` stage, 3 lighting mood themes (`Studio`, `Night`, `Tunnel`), display hero hierarchy, surface-finish swatch bar, model-space hotspot callouts, spring-eased floating dock, responsive mobile/tablet/landscape rules.
-- `src/config.js` — Single source of truth: hashed asset `MANIFEST`, `CFG_DEFAULTS` (`LIVERY`, `CONTACT_EMAIL`, `REPLY_PROMISE`), `COPY`, 5 scroll `BEATS`, 4 `HOTSPOTS`, and 4 `FINISHES` (`Gloss`, `Satin`, `Matte`, `Carbon`).
-- `src/shaders.js` — GLSL shaders: obstacle-aware incompressible fluid sim, separable Gaussian shadow blur, mode-native glitch/scan/contour/flash composite pass, inspection loupe.
+- `src/config.js` — Single source of truth: hashed asset `MANIFEST`, `CFG_DEFAULTS` (`LIVERY`, `CONTACT_EMAIL`, `REPLY_PROMISE`), `COPY`, 5 scroll `BEATS`, 4 `HOTSPOTS`, `AURA` smoke config, and 4 `FINISHES` (`Gloss`, `Satin`, `Matte`, `Carbon`).
+- `src/shaders.js` — GLSL shaders: obstacle-aware incompressible fluid sim, separable Gaussian shadow blur, half-res volumetric smoke aura & world-up motes, mode-native glitch/scan/contour/flash composite pass, inspection loupe.
 - `src/rig.js` — Cached 3-mood PMREM environments, braided steel wire-rope rigging, dual real-time silhouette shadow projector, procedural 2×2 twill carbon weave, model placement (transform reuse) & material tuning, model disposal.
 - `src/main.js` — Three-stage streaming (Poster → Proxy → idle Full with `initTexture`/`compileAsync` & close-up gate), first-visit entrance sequence (`ENTRANCE` timing table), Lenis `1.1.18` scroll beats, spring-eased finish switcher (`#finish=`), damped dock & compact extras popover, hotspot callouts, idle-aware 7.5 s auto-turn, wheel/pinch/pan controls, context-loss recovery, off-screen pause.
 - `tools/measure.mjs` — Playwright CDP measurement script that writes `proof.json` from real asset sizes and Fast 4G timings (omits FPS on software renderers).
@@ -34,7 +34,8 @@ Serves at `http://localhost:5173` (using `serve.json` with `Cache-Control: publi
 - **Scroll** scrubs the 5-beat story (`hero`, `scrub`, `nose`, `cockpit`, `finish`) via Lenis `1.1.18` (`syncTouch: false`). Clicking any view button or returning to top hands control cleanly back to the stage.
 - **Drag** to rotate (`Shift`+drag when zoomed in to pan nose–diffuser). **Ctrl+scroll**, pinch, or **+/−** zooms. **Space** opens the curvature lens. **0** / double-click resets. **Esc** closes open popovers or mobile hotspot cards.
 - **Finish swatches** above the wordmark switch `Gloss`, `Satin`, `Matte`, and `Carbon` with arrow keys and `#finish=` URL persistence. With default `LIVERY: 'original'`, baked decals and lettering are preserved untouched; `?livery=neutral` strips paint/decal maps to `#101514` with procedural twill weave on `Carbon`.
-- **Deep links:** `?view=side|34|roof|nose`, `?mood=studio|carbon|tunnel`, `?livery=original|neutral`, `?angle=45`, `?cam=6`, `?pan=1`, `?t=3.2`, `?drop=1`, `?file=./assets/demo-coupe.glb`, `?debug`, `#finish=matte`.
+- **Aura smoke** — Top-right `Aura` / `Aura off` chip (or **`A`** key) triggers the restrained volumetric studio smoke/vapour cycle (`charge` → `ignite` → `sustain` → `decay`) with world-up drifting motes and subtle rim light.
+- **Deep links:** `?view=side|34|roof|nose`, `?mood=studio|carbon|tunnel`, `?livery=original|neutral`, `?aura=mint|gold|crimson|on`, `?auraT=1.2`, `?angle=45`, `?cam=6`, `?pan=1`, `?t=3.2`, `?drop=1`, `?file=./assets/demo-coupe.glb`, `?debug`, `#finish=matte`.
 
 ## Hosting, proof & contact
 

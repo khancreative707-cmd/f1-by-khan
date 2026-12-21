@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { MANIFEST, CFG_DEFAULTS, COPY, BEATS, FINISHES, HOTSPOTS } from './config.js';
+import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
+import { MANIFEST, CFG_DEFAULTS, COPY, BEATS, FINISHES, HOTSPOTS, AURA } from './config.js';
 import {
   makeMaskMat,
+  makeShadowSilMat,
+  makeBlurMat,
+  makeAuraMat,
+  makeEmberMat,
   makeFluidAdvectMat,
   makeFluidDivMat,
   makeFluidJacobiMat,
@@ -97,6 +102,8 @@ const ENTRANCE = {
   const canvas = document.getElementById('gl');
   const fallbackEl = document.getElementById('fallback');
   const detailChip = document.getElementById('detailChip');
+  const auraBtn = document.getElementById('auraBtn');
+  const auraRing = document.getElementById('auraRing');
   const beatCap = document.getElementById('beatCap');
   const beatText = document.getElementById('beatText');
   const beatCta = document.getElementById('beatCta');
@@ -207,6 +214,8 @@ const ENTRANCE = {
   const envMgr = createEnvManager(renderer);
   const key = new THREE.DirectionalLight(0xfcfdff, 1.45); key.position.set(-4, 7, 10); scene.add(key);
   const fill = new THREE.DirectionalLight(0xeef3f9, 0.52); fill.position.set(6, -2, 6); scene.add(fill);
+  const auraRimL = new THREE.DirectionalLight(0xa6dcd0, 0); auraRimL.position.set(-7, 2.5, -5.5); scene.add(auraRimL);
+  const auraRimR = new THREE.DirectionalLight(0xa6dcd0, 0); auraRimR.position.set(7.5, -1.5, -4.5); scene.add(auraRimR);
 
   const wireCtrl = createWireRig(scene, car, L, CFG.hookX, WIRE_LEN);
   const shadowRig = createShadowRig(renderer, scene, L);
@@ -224,7 +233,7 @@ const ENTRANCE = {
 
   /* ---------- render targets, fluid sim, loupe & composite ---------- */
   const hasFloatRT = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
-  let rtColor = null, rtMask = null, rtLoupe = null;
+  let rtColor = null, rtMask = null, rtLoupe = null, rtAuraSil = null, rtAuraTmp = null, rtAuraBlur = null, rtAura = null;
   let rtFluidA = null, rtFluidB = null, rtDiv = null, rtPA = null, rtPB = null;
   let W = 2, H = 2, K = 1, baseDpr = Math.min(window.devicePixelRatio || 1, isLowEnd ? 1.5 : 2.0), scale = 1;
   const FLUID_BASE_H = isLowEnd ? 128 : 168;
@@ -257,14 +266,136 @@ const ENTRANCE = {
 
   const maskMat = makeMaskMat(L);
   const loupeMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+  const auraSilMat = makeShadowSilMat();
+  const auraParam = (params.get('aura') || '').toLowerCase();
+  const auraPresetName = AURA.presets[auraParam] ? auraParam : AURA.preset;
+  const auraColors = AURA.presets[auraPresetName] || AURA.presets.mint;
+  const auraForcedOn = params.has('aura') && auraParam !== 'off' && auraParam !== '0';
+  const auraFixedT = params.has('auraT') ? numParam('auraT', null) : null;
+  let auraAvailable = true;
+  let auraState = auraForcedOn ? 'sustain' : 'idle';
+  let auraVal = auraForcedOn ? 1 : 0, auraFromVal = auraVal, auraStateStartMs = -1, auraCharge = 0;
+  let auraClock = auraFixedT !== null ? auraFixedT : 0;
+  let auraFlash = 0, auraFlashStartMs = -1, auraLastFlashMs = -9999;
+  let auraScan = -1, auraScanStartMs = -1;
+  let auraShakeStartMs = -1, auraFovOffset = 0, auraFovStartMs = -1;
+  let auraMat = null, auraScene = null, auraBlurMat = null, auraBlurScene = null;
+  let emberMat = null, emberPts = null;
+  try {
+    auraBlurMat = makeBlurMat();
+    auraBlurScene = new THREE.Scene();
+    auraMat = makeAuraMat(isCoarse || isLowEnd);
+    auraMat.uniforms.uReach.value = AURA.reach;
+    auraMat.uniforms.uSpeed.value = AURA.speed;
+    auraMat.uniforms.uDensity.value = AURA.density;
+    auraMat.uniforms.uCurl.value = AURA.curl;
+    auraMat.uniforms.uDarken.value = AURA.darkenBg;
+    auraMat.uniforms.uLit.value.set(auraColors.lit);
+    auraMat.uniforms.uMid.value.set(auraColors.mid);
+    auraMat.uniforms.uShadow.value.set(auraColors.shadow);
+    auraMat.uniforms.uReduce.value = reduce ? 1 : 0;
+    auraRimL.color.set(auraColors.rim);
+    auraRimR.color.set(auraColors.rim);
+    if (auraRing) auraRing.style.setProperty('--aura-ring-col', auraColors.emberA);
+    if (auraBtn) {
+      auraBtn.style.setProperty('--chip-on', auraColors.lit);
+      if (auraForcedOn) auraBtn.setAttribute('aria-pressed', 'true');
+    }
+    emberMat = makeEmberMat();
+    emberMat.uniforms.uColA.value.set(auraColors.emberA);
+    emberMat.uniforms.uColB.value.set(auraColors.emberB);
+    emberMat.uniforms.uReduce.value = reduce ? 1 : 0;
+    auraScene = new THREE.Scene();
+  } catch (e) {
+    console.warn('Aura pass unavailable:', e);
+    auraAvailable = false;
+    if (auraBtn) auraBtn.hidden = true;
+  }
+
+  function buildEmbers(modelRoot) {
+    if (!auraAvailable || !emberMat) return;
+    if (emberPts) {
+      if (emberPts.parent) emberPts.parent.remove(emberPts);
+      emberPts.geometry.dispose(); emberPts = null;
+    }
+    const meshes = [];
+    modelRoot.traverse((o) => { if (o.isMesh && o.visible && o.geometry && o.geometry.attributes.position) meshes.push(o); });
+    if (!meshes.length) return;
+    const count = (isCoarse || isLowEnd) ? AURA.embersMobile : AURA.embersDesktop;
+    const pos = new Float32Array(count * 3);
+    const phase = new Float32Array(count);
+    const size = new Float32Array(count);
+    const mix = new Float32Array(count);
+    const drift = new Float32Array(count);
+    const tmpP = new THREE.Vector3(), tmpN = new THREE.Vector3();
+    const samplers = meshes.slice(0, 12).map((m) => ({ m, s: new MeshSurfaceSampler(m).build() }));
+    const carInv = new THREE.Matrix4().copy(car.matrixWorld).invert();
+    for (let i = 0; i < count; i++) {
+      const pick = samplers[i % samplers.length];
+      pick.s.sample(tmpP, tmpN);
+      tmpP.applyMatrix4(pick.m.matrixWorld).applyMatrix4(carInv);
+      pos[i * 3] = tmpP.x; pos[i * 3 + 1] = tmpP.y; pos[i * 3 + 2] = tmpP.z;
+      phase[i] = Math.random();
+      size[i] = 2.6 + Math.random() * 4.4;
+      mix[i] = Math.random();
+      drift[i] = Math.random();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geo.setAttribute('aMix', new THREE.BufferAttribute(mix, 1));
+    geo.setAttribute('aDrift', new THREE.BufferAttribute(drift, 1));
+    emberPts = new THREE.Points(geo, emberMat);
+    emberPts.layers.set(1); // excluded from car silhouette, shadow maps & glitch mask
+    emberPts.frustumCulled = false;
+    emberPts.visible = auraVal > 0.001 || auraCharge > 0.001;
+    car.add(emberPts);
+  }
+
+  function fireAuraRing(cls) {
+    if (!auraRing || reduce) return;
+    auraRing.classList.remove('charge', 'burst');
+    void auraRing.offsetWidth;
+    auraRing.classList.add(cls);
+  }
+  function toggleAura() {
+    if (!auraAvailable) return;
+    const now = performance.now();
+    const goingOn = auraState === 'idle' || auraState === 'decay';
+    if (auraBtn) auraBtn.setAttribute('aria-pressed', String(goingOn));
+    if (reduce) {
+      auraState = goingOn ? 'sustain' : 'idle';
+      auraVal = goingOn ? 1 : 0; auraCharge = 0;
+      auraFlash = 0; auraScan = -1; auraFovOffset = 0;
+      renderAt(fixedT !== null ? fixedT : loopT, fixedT === null, fxMix, false, null);
+      return;
+    }
+    auraFromVal = auraVal;
+    auraStateStartMs = now;
+    if (goingOn) {
+      auraState = 'charge';
+      fireAuraRing('charge');
+    } else {
+      auraState = 'decay';
+      auraCharge = 0;
+      if (auraRing) auraRing.classList.remove('charge', 'burst');
+    }
+    markInteract();
+    kickFrame();
+  }
+  if (auraBtn) auraBtn.addEventListener('click', toggleAura);
   const fluidAdvectMat = makeFluidAdvectMat(hasFloatRT, FLUID_W, FLUID_H);
   const fluidDivMat = makeFluidDivMat(FLUID_W, FLUID_H);
   const fluidJacobiMat = makeFluidJacobiMat(FLUID_W, FLUID_H);
   const fluidGradMat = makeFluidGradMat(FLUID_W, FLUID_H);
   const fx = makeFxMat(hasFloatRT, FLUID_W, FLUID_H);
+  fx.uniforms.uAuraFlashCol.value.set(auraColors.emberA);
   const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const fsGeo = new THREE.PlaneGeometry(2, 2);
   const quadScene = new THREE.Scene(); quadScene.add(new THREE.Mesh(fsGeo, fx));
+  if (auraBlurScene && auraBlurMat) auraBlurScene.add(new THREE.Mesh(fsGeo, auraBlurMat));
+  if (auraScene && auraMat) auraScene.add(new THREE.Mesh(fsGeo, auraMat));
   const fluidScene = new THREE.Scene();
   const fluidMesh = new THREE.Mesh(fsGeo, fluidAdvectMat); fluidScene.add(fluidMesh);
 
@@ -563,8 +694,33 @@ const ENTRANCE = {
     if (rtColor) rtColor.dispose();
     if (rtMask) rtMask.dispose();
     if (rtLoupe) { rtLoupe.dispose(); rtLoupe = null; }
+    if (rtAuraSil) { rtAuraSil.dispose(); rtAuraSil = null; }
+    if (rtAuraTmp) { rtAuraTmp.dispose(); rtAuraTmp = null; }
+    if (rtAuraBlur) { rtAuraBlur.dispose(); rtAuraBlur = null; }
+    if (rtAura) { rtAura.dispose(); rtAura = null; }
     const msaa = isLowEnd ? 0 : (dpr > 1.25 ? 2 : 4);
     rtColor = makeRT(W, H, msaa); rtMask = makeRT(W, H, 0);
+    if (auraAvailable && auraMat) {
+      const aw = Math.max(2, W >> 1), ah = Math.max(2, H >> 1);
+      const bw = Math.max(2, W >> 2), bh = Math.max(2, H >> 2);
+      rtAuraSil = new THREE.WebGLRenderTarget(aw, ah, {
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: true, stencilBuffer: false
+      });
+      rtAuraTmp = new THREE.WebGLRenderTarget(bw, bh, {
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, stencilBuffer: false
+      });
+      rtAuraBlur = new THREE.WebGLRenderTarget(bw, bh, {
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, stencilBuffer: false
+      });
+      rtAura = new THREE.WebGLRenderTarget(aw, ah, {
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, stencilBuffer: false
+      });
+      auraMat.uniforms.uRes.value.set(aw, ah);
+    }
     const newFH = FLUID_BASE_H;
     const newFW = Math.max(100, Math.min(380, Math.round(newFH * (W / H))));
     if (Math.abs(newFW - FLUID_W) > 12 || Math.abs(newFH - FLUID_H) > 12) {
@@ -1165,6 +1321,7 @@ const ENTRANCE = {
       extrasSeg.setActive(+lk - 5, true); extrasPopSeg.setActive(+lk - 5, true);
       handleExtraSelect(ex); return;
     }
+    if (lk === AURA.trigger.toLowerCase()) { toggleAura(); return; }
     if (lk === 'd') { setDetail(!detailOn); return; }
     if (lk === 'r') { replayFromDock(); return; }
     if (e.key === '0') { goView('reset'); return; }
@@ -1393,11 +1550,39 @@ const ENTRANCE = {
     wireCtrl.update(pivot);
     shadowRig.update(camera, ang, usePhysics ? pendX : S.sway, usePhysics ? pendZ : 0, usePhysics ? dropY : 0, !!forceShadow);
 
-    camera.fov = fovNow; camera.position.set(camXNow, camYNow, camD); camera.lookAt(camXNow, camYNow, 0); camera.updateProjectionMatrix();
+    let shakeX = 0, shakeY = 0;
+    if (!reduce && !isCoarse && auraShakeStartMs >= 0) {
+      const sp = (performance.now() - auraShakeStartMs) / AURA.timings.shakeMs;
+      if (sp >= 1) auraShakeStartMs = -1;
+      else {
+        const amp = (1 - sp) * 0.0085;
+        shakeX = Math.sin(sp * PI * 9.0) * amp;
+        shakeY = Math.cos(sp * PI * 11.0) * amp * 0.7;
+      }
+    }
+    camera.fov = fovNow + auraFovOffset;
+    camera.position.set(camXNow + shakeX, camYNow + shakeY, camD);
+    camera.lookAt(camXNow + shakeX, camYNow + shakeY, 0);
+    camera.updateProjectionMatrix();
     const gaVal = Math.max(S.ga * fm, swapGlitch);
     const introVal = introPulse >= 0 ? introPulse : (fm > 0.5 ? S.intro : -1);
-    const needMask = (fm > 0.01 || swapGlitch > 0.01 || introVal >= 0) && (S.scan > -0.5 || gaVal > 0.001 || S.gb * fm > 0.001 || S.dots * fm > 0.5 || introVal >= 0);
+    const scanVal = auraScan >= 0 ? auraScan : (fm > 0.02 ? S.scan : -1);
+    const needMask = (fm > 0.01 || swapGlitch > 0.01 || introVal >= 0 || auraScan >= 0) && (scanVal > -0.5 || gaVal > 0.001 || S.gb * fm > 0.001 || S.dots * fm > 0.5 || introVal >= 0);
     if (S.box * fm > 0.005) computeBB();
+
+    // Update car rim light response & surface motes (completely skipped at aura = 0)
+    const auraActive = auraVal > 0.001 || auraCharge > 0.001;
+    auraRimL.intensity = AURA.rimStrength * clamp(auraVal, 0, 1.15);
+    auraRimR.intensity = AURA.rimStrength * 0.85 * clamp(auraVal, 0, 1.15);
+    if (emberPts && emberMat) {
+      emberPts.visible = auraAvailable && auraActive;
+      if (emberPts.visible) {
+        emberMat.uniforms.uTime.value = auraFixedT !== null ? auraFixedT : auraClock;
+        emberMat.uniforms.uAura.value = auraVal;
+        emberMat.uniforms.uCharge.value = auraCharge;
+        emberMat.uniforms.uDpr.value = baseDpr * scale;
+      }
+    }
 
     camera.layers.enable(1); scene.overrideMaterial = null;
     renderer.setRenderTarget(rtColor); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
@@ -1412,16 +1597,50 @@ const ENTRANCE = {
       renderer.setRenderTarget(rtLoupe); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
       scene.overrideMaterial = null; camera.layers.enable(1);
     }
+    const drawAura = auraAvailable && auraVal > 0.001 && rtAuraSil && rtAuraTmp && rtAuraBlur && rtAura && auraMat && auraBlurMat;
+    if (drawAura) {
+      camera.layers.disable(1); scene.overrideMaterial = auraSilMat;
+      renderer.setRenderTarget(rtAuraSil); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+      scene.overrideMaterial = null; camera.layers.enable(1);
+      // 2-round separable Gaussian blur (reusing existing makeBlurMat) at quarter-res -> velvety smooth distance field!
+      const bw = rtAuraTmp.width, bh = rtAuraTmp.height;
+      const carSpan = clamp(L / (2 * camD * Math.tan((camera.fov * PI / 180) * 0.5)), 0.25, 1.35);
+      const r1 = Math.max(1.2, carSpan * 5.2);
+      const r2 = Math.max(1.8, carSpan * 8.2);
+      auraBlurMat.uniforms.tIn.value = rtAuraSil.texture;
+      auraBlurMat.uniforms.uStep.value.set(r1 / bw, 0);
+      renderer.setRenderTarget(rtAuraTmp); renderer.clear(); renderer.render(auraBlurScene, fsCam);
+      auraBlurMat.uniforms.tIn.value = rtAuraTmp.texture;
+      auraBlurMat.uniforms.uStep.value.set(0, r1 / bh);
+      renderer.setRenderTarget(rtAuraBlur); renderer.clear(); renderer.render(auraBlurScene, fsCam);
+      auraBlurMat.uniforms.tIn.value = rtAuraBlur.texture;
+      auraBlurMat.uniforms.uStep.value.set(r2 / bw, 0);
+      renderer.setRenderTarget(rtAuraTmp); renderer.clear(); renderer.render(auraBlurScene, fsCam);
+      auraBlurMat.uniforms.tIn.value = rtAuraTmp.texture;
+      auraBlurMat.uniforms.uStep.value.set(0, r2 / bh);
+      renderer.setRenderTarget(rtAuraBlur); renderer.clear(); renderer.render(auraBlurScene, fsCam);
+
+      const au = auraMat.uniforms;
+      au.tSil.value = rtAuraSil.texture;
+      au.tSilBlur.value = rtAuraBlur.texture;
+      au.uTime.value = auraFixedT !== null ? auraFixedT : auraClock;
+      au.uAura.value = auraVal;
+      au.uCarSpan.value = carSpan;
+      renderer.setRenderTarget(rtAura); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(auraScene, fsCam);
+    }
     renderer.setRenderTarget(null);
     const u = fx.uniforms;
     u.tColor.value = rtColor.texture; u.tMask.value = rtMask.texture; u.tFluid.value = rtFluidA.texture;
     u.tLoupe.value = rtLoupe ? rtLoupe.texture : rtColor.texture;
+    u.tAura.value = drawAura ? rtAura.texture : null;
+    u.uAuraOn.value = drawAura ? 1 : 0;
     u.uFxMix.value = fm; u.uUseMask.value = needMask ? 1 : 0;
     u.uBB.value.set(bb.x0, bb.y0, bb.x1, bb.y1);
     u.uIntro.value = introVal; u.uGA.value = gaVal; u.uGB.value = S.gb * fm;
-    u.uScan.value = fm > 0.02 ? S.scan : -1; u.uDots.value = S.dots * fm; u.uSeed.value = S.seed;
+    u.uScan.value = scanVal; u.uDots.value = S.dots * fm; u.uSeed.value = S.seed;
     u.uLoupe.value.set(ptrX, ptrY, loupeMix);
     u.uMoodPulse.value = moodPulse;
+    u.uAuraFlash.value = auraFlash;
     renderer.render(quadScene, fsCam);
 
     const deg = ('000' + (Math.abs(Math.round(ang * 180 / PI)) % 360)).slice(-3);
@@ -1436,6 +1655,53 @@ const ENTRANCE = {
     void rafTs;
     const now = performance.now(), dtm = now - lastFrame; lastFrame = now;
     const dt = clamp(dtm / 1000, 0.001, 0.05);
+    if (auraFixedT === null && (auraVal > 0.001 || auraCharge > 0.001) && !reduce) auraClock += dt;
+
+    // Aura state machine (Charge -> Ignite -> Sustain -> Decay, spring-eased & interruption-safe)
+    if (auraState === 'charge') {
+      const p = clamp((now - auraStateStartMs) / (AURA.timings.chargeSec * 1000), 0, 1);
+      auraVal = lerp(auraFromVal, 0.18, sm(0, 1, p));
+      auraCharge = Math.sin(p * PI);
+      if (p >= 1) {
+        auraState = 'ignite'; auraStateStartMs = now; auraFromVal = auraVal; auraCharge = 0;
+        fireDockPulse();
+        triggerSwapGlitch(180);
+        fireAuraRing('burst');
+        auraScanStartMs = now;
+        auraFovStartMs = now;
+        if (!isCoarse && !reduce) auraShakeStartMs = now;
+        // Photosensitivity safety: max one soft <=18% flash per 1-second window
+        if (!reduce && (now - auraLastFlashMs) >= 1000) { auraFlashStartMs = now; auraLastFlashMs = now; }
+      }
+    } else if (auraState === 'ignite') {
+      const te = (now - auraStateStartMs) / 1000;
+      const dur = Math.max(0.18, AURA.timings.igniteSec);
+      const sp = springEval(SPRING_W0, SPRING_Z, Math.min(te / dur, 1) * SPRING_SEC);
+      auraVal = 0.18 + (1.0 - 0.18) * sp;
+      if (auraVal > 1.15) auraVal = 1.15;
+      if (te >= dur) { auraState = 'sustain'; auraVal = 1.0; }
+    } else if (auraState === 'decay') {
+      const p = clamp((now - auraStateStartMs) / (AURA.timings.decaySec * 1000), 0, 1);
+      auraVal = auraFromVal * (1 - sm(0, 1, p));
+      if (p >= 1 || auraVal <= 0.001) { auraState = 'idle'; auraVal = 0; auraCharge = 0; }
+    }
+    if (auraFlashStartMs >= 0) {
+      const fp = (now - auraFlashStartMs) / AURA.timings.flashMs;
+      if (fp >= 1) { auraFlash = 0; auraFlashStartMs = -1; }
+      else auraFlash = 0.18 * (1 - fp);
+    }
+    if (auraScanStartMs >= 0) {
+      const sp = (now - auraScanStartMs) / 950;
+      if (sp >= 1) { auraScan = -1; auraScanStartMs = -1; }
+      else auraScan = -0.06 + 1.14 * sp;
+    }
+    if (auraFovStartMs >= 0 && !reduce) {
+      const te = (now - auraFovStartMs) / 1000;
+      if (te >= SPRING_SEC) { auraFovOffset = 0; auraFovStartMs = -1; }
+      else { auraFovOffset = -1.5 * Math.sin(clamp(te / SPRING_SEC, 0, 1) * PI); }
+    } else {
+      auraFovOffset = 0;
+    }
     if (dtm > 0 && dtm < 200) { msEma += (dtm - msEma) * 0.08; fpsEma = 1000 / msEma; }
 
     // 520 ms deliberate mood crossfade (colors, lights, rim positions, cables, shadows & horizontal veil)
@@ -1609,7 +1875,7 @@ const ENTRANCE = {
     else if (msEma < 20 && scale < 1.0) { fastFrames++; slowFrames = 0; if (fastFrames > 60) { scale = Math.min(1.0, scale + 0.06); fastFrames = 0; resize(); } }
     else { slowFrames = 0; fastFrames = 0; }
 
-    const keepGoing = fixedT === null || dragging || dropActive || entActive || scrollingActive || camTween !== null || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
+    const keepGoing = fixedT === null || dragging || dropActive || entActive || scrollingActive || camTween !== null || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || (auraState !== 'idle' && auraState !== 'sustain') || auraFlash > 0 || auraScan >= 0 || auraShakeStartMs >= 0 || auraFovStartMs >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
     if (keepGoing) requestAnimationFrame(frame); else frameRunning = false;
   }
 
@@ -1663,6 +1929,7 @@ const ENTRANCE = {
       proxyReady, fullReady, tier: overrideFile || (useMobileFull ? MANIFEST.fullMobile : MANIFEST.fullDesktop),
       mood: currentMood, finish: activeFinish.id, beat: activeBeatId, scrollProgress, inCloseUp,
       saveData, isLowEnd, msaa: rtColor ? rtColor.samples : 0, loopT, loopRate, fxMix,
+      auraState, auraVal, auraPreset: auraPresetName, auraFlash,
       dropActive, dropY, camD, camY: camYNow, scale, pendX, pendZ, loupeMix, hasFloatRT
     });
   }
@@ -1683,6 +1950,8 @@ const ENTRANCE = {
     paintMats = info.paintMats; carbonMats = info.carbonMats;
     setFinish(activeFinish.id, true);
     if (overrideFile) { fullReady = true; window.__fullReady = true; }
+    car.updateMatrixWorld(true);
+    try { buildEmbers(proxyRoot); } catch (e) { console.warn('Embers unavailable:', e); }
 
     wireCtrl.update(pivot);
     shadowRig.update(camera, 0, 0, 0, 0, true);

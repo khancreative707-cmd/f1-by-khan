@@ -12,7 +12,7 @@ Serves at `http://localhost:5173` (using `serve.json` with `Cache-Control: publi
 
 ## Structure
 
-- `index.html` — Semantic shell, inline 2× AVIF/WebP hero poster (`fetchpriority="high"`), conditional proxy preload, top progress hairline, sticky `.story-wrap`, `#proof` measured section, importmap.
+- `index.html` — Semantic shell, conditional proxy preload, top progress hairline, sticky `.story-wrap`, `#proof` measured section, importmap.
 - `styles.css` — Full-screen sticky `100svh` stage, 3 lighting mood themes (`Studio`, `Night`, `Tunnel`), display hero hierarchy, surface-finish swatch bar, model-space hotspot callouts, spring-eased floating dock, responsive mobile/tablet/landscape rules.
 - `src/config.js` — Single source of truth: hashed asset `MANIFEST`, `CFG_DEFAULTS` (`LIVERY`, `CONTACT_EMAIL`, `REPLY_PROMISE`), `COPY`, 5 scroll `BEATS`, 4 `HOTSPOTS`, and 4 `FINISHES` (`Gloss`, `Satin`, `Matte`, `Carbon`).
 - `src/shaders.js` — GLSL shaders: obstacle-aware incompressible fluid sim, separable Gaussian shadow blur, mode-native glitch/scan/contour/flash composite pass, inspection loupe.

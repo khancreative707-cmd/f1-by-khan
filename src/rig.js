@@ -292,6 +292,8 @@ export function createShadowRig(renderer, scene, L) {
       wallPlaneMat.uniforms.uAlpha.value = baseWallA * wallProx * (0.65 + 0.35 * wallProx);
       wallPlaneMat.uniforms.uShift.value.set(pendX * 0.12, -pendZ * 0.08);
 
+      // Skip expensive silhouette re-render/blur while car is still high off-screen during drop-in
+      if (!force && dropY > 2.2) return;
       const sig = `${Math.round(ang * 250)}|${Math.round(pendX * 250)}|${Math.round(pendZ * 250)}|${Math.round(dropY * 40)}`;
       if (!force && sig === lastSig) return;
       lastSig = sig;

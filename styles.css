@@ -82,7 +82,7 @@ body {
   transition: background-color .45s ease;
 }
 .stage.dragging { cursor: grabbing; }
-.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .28s ease; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .18s ease; }
 .stage.webgl-on canvas { opacity: 1; }
 
 /* Thin mint top progress hairline during stage-1 proxy load (no spinner, no percentage) */
@@ -96,15 +96,6 @@ body {
   transition: transform 220ms cubic-bezier(.2, .8, .2, 1);
 }
 .load-hairline.done { opacity: 0; }
-
-/* Inline 2x hero poster (AVIF + WebP) — visible immediately at frame 0, zero CLS */
-.poster {
-  position: absolute; inset: 0; display: block; width: 100%; height: 100%;
-  pointer-events: none; z-index: 1;
-  transition: opacity .32s ease;
-}
-.poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.stage.webgl-on .poster { opacity: 0; }
 
 /* Quiet editorial beat caption; hero-lead uses large Unbounded display font in the left negative space */
 .beat-caption {

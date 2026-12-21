@@ -12,16 +12,17 @@ import {
 } from './shaders.js';
 import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTextures, placeCar, disposeModel } from './rig.js';
 
-/* First-visit entrance sequence timing table (ms / rad) — retune every beat here */
+/* Overhead drop-in entrance timing table (ms / rad) — retune every beat here */
 const ENTRANCE = {
-  dropDelayMs: 60,     // brief hold on poster hairline
-  wireDropMs: 420,     // two wires drop in from above (300..500 ms)
-  swayAmpRad: 0.036,   // ~2.06 deg damped sway
-  swaySettleMs: 1200,  // settles in ~1.2 s with the same spring
-  boxDrawMs: 480,      // tracking box draws on
-  heroRevealMs: 640,   // hero display line mask-up reveal
-  dockDelayMs: 1120,   // dock arrives last (dockIn)
-  hintDelayMs: 2050    // hint line arrives after dock
+  dropDurSec: 1.75,    // smooth wall-clock damped drop from completely above the viewport
+  dropW0: 4.5,         // natural frequency (zero harsh bounce, velvety hydraulic settle)
+  dropZeta: 0.88,      // damping ratio
+  dropYawRad: 0.16,    // subtle ~9 deg arrival yaw settle
+  swayAmpRad: 0.028,   // gentle ~1.6 deg cable sway during descent
+  heroRevealMs: 520,   // hero display line mask-up reveal while descending
+  dockDelayMs: 820,    // dock arrives cleanly as car eases toward center
+  boxDrawMs: 1280,     // subtle tracking-box pulse once car locks into place
+  hintDelayMs: 1950    // first-visit hint line after landing
 };
 
 (async function () {
@@ -644,30 +645,43 @@ const ENTRANCE = {
   let frameRunning = false, pageVisible = !document.hidden, stageInView = true, contextLost = false, pinchDist = 0;
   let activeView = null;
 
-  let dropActive = false, dropElapsed = 0, dropY = 0, dropStart = 5.2, dropCaught = false, dropYaw = 0, chromeShown = true;
-  const DROP_W0 = 3.9, DROP_ZETA = 0.90, DROP_DUR = 2.15;
+  let dropActive = false, dropStartMs = -1, dropElapsed = 0, dropY = 0, dropStart = 5.2, dropCaught = false, dropYaw = 0, chromeShown = true;
+  const DROP_W0 = ENTRANCE.dropW0, DROP_ZETA = ENTRANCE.dropZeta, DROP_DUR = ENTRANCE.dropDurSec;
   const DROP_WD = DROP_W0 * Math.sqrt(1 - DROP_ZETA * DROP_ZETA), DROP_DECAY = DROP_ZETA * DROP_W0;
   const dropCurve = (t) => Math.exp(-DROP_DECAY * t) * (Math.cos(DROP_WD * t) + (DROP_DECAY / DROP_WD) * Math.sin(DROP_WD * t)) * (1 - sm(DROP_DUR * 0.78, DROP_DUR, t));
-  function computeDropStart() { return Math.max(4.6, CFG.camY + CFG.camDist * Math.tan((camera.fov * PI / 180) * 0.5) + L * 0.5 + 0.45); }
-  function startDrop() {
+  function computeDropStart() {
+    const viewD = Math.max(camD, defaultCamDist(), CFG.camDist);
+    const halfViewH = viewD * Math.tan((camera.fov * PI / 180) * 0.5);
+    return Math.max(5.2, Math.abs(defaultCamY()) + halfViewH + L * 0.5 + 0.85);
+  }
+  function startDrop(isInitial) {
     dropStart = computeDropStart();
-    dropActive = true; dropElapsed = 0; dropY = dropStart; dropCaught = false; dropYaw = 0.19; chromeShown = false;
+    dropActive = true; dropStartMs = performance.now(); dropElapsed = 0; dropY = dropStart; dropCaught = false; dropYaw = ENTRANCE.dropYawRad; chromeShown = false;
+    entActive = Boolean(isInitial); entBoxFired = false; entHeroFired = false;
     fxMix = 0; loopRate = 0; loopT = 0.5;
     pendX = 0; pendXVel = 0; pendZ = 0; pendZVel = 0; cableRing = 0; cableRingVel = 0;
     stage.classList.add('dropping');
-    wireCtrl.setCeilHeight(L / 2 + dropStart + 1.5);
+    wireCtrl.setCeilHeight(L / 2 + dropStart + 1.8);
     kickFrame();
   }
-  function stepDrop(dt) {
+  function stepDrop() {
     if (!dropActive) return;
-    dropElapsed += Math.min(dt, 0.033);
+    // Wall-clock elapsed time keeps the drop silky at exact real-world speed even if a phone drops frames
+    dropElapsed = Math.max(0, (performance.now() - dropStartMs) / 1000);
     const f = dropCurve(Math.min(dropElapsed, DROP_DUR)), fPos = Math.max(0, f);
-    dropY = dropStart * f; dropYaw = 0.19 * Math.pow(fPos, 0.85);
-    pendX = Math.sin(dropElapsed * 2.9) * 0.014 * fPos * (1 - Math.exp(-3.0 * dropElapsed));
-    pendZ = Math.sin(dropElapsed * 2.1 + 0.4) * 0.005 * fPos;
-    if (!chromeShown && fPos < 0.12) { chromeShown = true; stage.classList.remove('dropping'); }
-    if (!dropCaught && dropElapsed >= DROP_DUR * 0.55) { dropCaught = true; cableRingVel += 0.08; }
-    if (dropElapsed >= DROP_DUR) { dropActive = false; dropY = 0; dropYaw = 0; if (!chromeShown) { chromeShown = true; stage.classList.remove('dropping'); } }
+    dropY = dropStart * f; dropYaw = ENTRANCE.dropYawRad * Math.pow(fPos, 0.85);
+    pendX = Math.sin(dropElapsed * 2.8) * ENTRANCE.swayAmpRad * fPos * (1 - Math.exp(-3.2 * dropElapsed));
+    pendZ = Math.sin(dropElapsed * 2.0 + 0.4) * 0.008 * fPos;
+    const em = dropElapsed * 1000;
+    if (!chromeShown && fPos < 0.22) { chromeShown = true; stage.classList.remove('dropping'); }
+    if (entActive && !entHeroFired && em >= ENTRANCE.heroRevealMs) { entHeroFired = true; revealHero(false); }
+    if (entActive && !entBoxFired && em >= ENTRANCE.boxDrawMs) { entBoxFired = true; fireDockPulse(); }
+    if (!dropCaught && dropElapsed >= DROP_DUR * 0.52) { dropCaught = true; cableRingVel += 0.055; }
+    if (dropElapsed >= DROP_DUR) {
+      dropActive = false; entActive = false; dropY = 0; dropYaw = 0;
+      if (!chromeShown) { chromeShown = true; stage.classList.remove('dropping'); }
+      if (!heroRevealed) revealHero(false);
+    }
   }
 
   function kickFrame() {
@@ -1023,15 +1037,9 @@ const ENTRANCE = {
   }
   ['pointermove', 'pointerdown', 'keydown', 'touchstart', 'focusin'].forEach((ev) => document.addEventListener(ev, wakeDock, { passive: true }));
 
-  // First-visit entrance gate (sessionStorage, skipped on repeat loads in same session, ?t=, ?view=, ?angle=, or reduced motion)
-  let playEntrance = false;
-  try {
-    const alreadySeen = sessionStorage.getItem('f1bk_ent_done') === '1';
-    playEntrance = !alreadySeen && !reduce && fixedT === null && !params.has('view') && !params.has('angle') && !params.has('drop');
-  } catch (_) {
-    playEntrance = !reduce && fixedT === null && !params.has('view') && !params.has('angle');
-  }
-  let entActive = false, entStartMs = -1, entBoxFired = false, entHeroFired = false;
+  // Play smooth overhead drop-in on every normal load (skip for reduced motion, ?t=, ?view=, or ?angle=)
+  const playEntrance = !reduce && fixedT === null && !params.has('view') && !params.has('angle');
+  let entActive = false, entBoxFired = false, entHeroFired = false;
   const setLoadHair = (p) => { if (loadHairline) loadHairline.style.setProperty('--lp', String(clamp(p, 0.05, 1))); };
   const hideLoadHair = () => { if (loadHairline) { setLoadHair(1); loadHairline.classList.add('done'); } };
   if (fixedT !== null || reduce) hideLoadHair();
@@ -1050,6 +1058,7 @@ const ENTRANCE = {
     dockEl.classList.add('skip-in');
     showHintIfFirstVisit();
   } else {
+    stage.classList.add('dropping');
     document.documentElement.style.setProperty('--dock-in-delay', ENTRANCE.dockDelayMs + 'ms');
   }
 
@@ -1496,25 +1505,7 @@ const ENTRANCE = {
       else introPulse = ip;
     }
 
-    stepDrop(dt);
-    // First-visit entrance choreography on proxy (wires drop + ~2 deg damped sway, never replayed by full-model swap)
-    if (entActive) {
-      const em = now - entStartMs;
-      const wireP = clamp((em - ENTRANCE.dropDelayMs) / ENTRANCE.wireDropMs, 0, 1);
-      const wireSpring = wireP <= 0 ? 0 : (wireP >= 1 ? 1 : springEval(SPRING_W0, SPRING_Z, wireP * SPRING_SEC));
-      dropY = computeDropStart() * (1 - wireSpring);
-      const swayT = Math.max(0, em - ENTRANCE.dropDelayMs) / ENTRANCE.swaySettleMs;
-      if (swayT < 1) {
-        pendX = ENTRANCE.swayAmpRad * Math.exp(-3.4 * swayT) * Math.sin(swayT * PI * 2.2);
-      } else {
-        pendX = 0;
-      }
-      if (!entBoxFired && em >= ENTRANCE.boxDrawMs) { entBoxFired = true; fireDockPulse(); }
-      if (!entHeroFired && em >= ENTRANCE.heroRevealMs) { entHeroFired = true; revealHero(false); }
-      if (em >= Math.max(ENTRANCE.wireDropMs + ENTRANCE.dropDelayMs, ENTRANCE.swaySettleMs, ENTRANCE.heroRevealMs)) {
-        entActive = false; dropY = 0; pendX = 0;
-      }
-    }
+    stepDrop();
     scrollProgress = getScrollProgress();
     const scrollingActive = !reduce && fixedT === null && scrollProgress > 0.004;
     const targetScrollBlend = scrollingActive ? 1 : 0;
@@ -1676,7 +1667,7 @@ const ENTRANCE = {
     });
   }
 
-  /* ---------- boot: Poster -> Proxy -> Crossfade -> Idle Full Stream ---------- */
+  /* ---------- boot: Clean Studio -> Proxy -> Overhead Drop-In -> Idle Full Stream ---------- */
   resize();
   applyMood(currentMood, true);
   try {
@@ -1706,18 +1697,20 @@ const ENTRANCE = {
       if (Number.isFinite(a)) { targetOffset = offset = (a * PI / 180) - timeline(0.5).angle; hasInteracted = true; lastInteract = nowSec(); }
     }
 
-    // Warm up frame & crossfade poster -> live WebGL under brief intro flash
-    renderAt(fixedT !== null ? fixedT : 0.5, false, fixedT !== null ? 1 : 0, true, null);
-    await new Promise((res) => requestAnimationFrame(res));
-    stage.classList.add('webgl-on');
-    proxyReady = true; window.__ready = true;
     if (playEntrance) {
-      try { sessionStorage.setItem('f1bk_ent_done', '1'); } catch (_) {}
-      entActive = true; entStartMs = performance.now(); dropY = computeDropStart();
-      wireCtrl.setCeilHeight(L / 2 + dropY + 1.5);
-      loopT = 0.5;
+      // Position the car completely above the top edge BEFORE the very first frame (zero static center flash!)
+      startDrop(true);
+      renderAt(0.5, true, 0, false, null);
+      await new Promise((res) => requestAnimationFrame(res));
+      dropStartMs = performance.now();
+      stage.classList.add('webgl-on');
+      proxyReady = true; window.__ready = true;
       setTimeout(showHintIfFirstVisit, ENTRANCE.hintDelayMs);
     } else {
+      renderAt(fixedT !== null ? fixedT : 0.5, false, fixedT !== null ? 1 : 0, true, null);
+      await new Promise((res) => requestAnimationFrame(res));
+      stage.classList.add('webgl-on');
+      proxyReady = true; window.__ready = true;
       revealHero(fixedT !== null || reduce);
       if (fixedT === null && !params.has('view') && !params.has('angle')) {
         loopT = 0.5;

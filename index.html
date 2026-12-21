@@ -16,7 +16,6 @@
 <meta name="twitter:image" content="https://khancreative707-cmd.github.io/f1-by-khan/assets/og-preview.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="image" type="image/avif" href="./assets/poster.avif" fetchpriority="high">
 <script>
 (function () {
   var p = new URLSearchParams(location.search);
@@ -34,10 +33,6 @@
   <div class="story-wrap" id="storyWrap">
     <div class="stage" id="stage" role="region" aria-label="F1 by Khan: interactive 3D race car suspended from two braided steel cables.">
       <div class="load-hairline" id="loadHairline" aria-hidden="true"><i></i></div>
-      <picture class="poster" id="poster">
-        <source srcset="./assets/poster.avif" type="image/avif">
-        <img src="./assets/poster.webp" alt="Suspended race car side profile" fetchpriority="high" decoding="async">
-      </picture>
       <canvas id="gl"></canvas>
       <div class="hud" aria-hidden="true">
         <svg class="hud-lines" id="hudLines" preserveAspectRatio="none"></svg>
@@ -131,7 +126,7 @@
     <div class="label"><b>Overview</b></div>
     <div>
       <h2>A car hangs from two steel cables and turns.</h2>
-      <p>Nothing on this page is a video. First paint is an inline AVIF/WebP poster, followed immediately by a 1.35 MB interactive proxy, then the full 4K Meshopt model streams in quietly while you browse. Scroll drives five camera beats from side profile to roof scan to close-up wing and cockpit inspections, backed by real-time silhouette shadows across three lighting moods.</p>
+      <p>Nothing on this page is a video. The stage loads a 1.35 MB interactive proxy that lowers in smoothly on two braided steel cables, then streams the full 4K Meshopt model quietly while you browse. Scroll drives five camera beats from side profile to roof scan to close-up wing and cockpit inspections, backed by real-time silhouette shadows across three lighting moods.</p>
     </div>
   </section>
   <section class="reveal pre">
@@ -139,7 +134,7 @@
     <div>
       <h2>Staged delivery, real physics, restraint.</h2>
       <div class="cols">
-        <div><h3>Three-stage load</h3><p>17 KB AVIF poster at frame 0, 1.35 MB proxy interactive right away, then 8.55 MB full 4K (3.21 MB on mobile) swapped invisibly under a brief glitch pulse with zero frame hitch.</p></div>
+        <div><h3>Progressive load</h3><p>1.35 MB proxy drops in right away with a top progress hairline, then 8.55 MB full 4K (3.21 MB on mobile) swaps invisibly under a brief glitch pulse with zero frame hitch.</p></div>
         <div><h3>Mode-native GLSL</h3><p>Studio drafting blueprint, Night cryo-LIDAR and CAD contours, and Tunnel thermal CFD heat-map share one composite pass alongside the restored full-screen crosshair flash.</p></div>
         <div><h3>Finish physics</h3><p>Because the model carries a baked livery texture, finishes adjust only roughness, clearcoat, and metalness — never recolouring sponsor art or lettering.</p></div>
       </div>

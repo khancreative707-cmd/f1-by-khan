@@ -181,7 +181,7 @@ const ENTRANCE = {
   const neutralCol = new THREE.Color(CFG.neutralColor);
   const L = CFG.length;
   const WIRE_LEN = 7.4;
-  const CAM_MIN = 3.2, CAM_MAX = 14.5;
+  const CAM_MIN = 3.2, CAM_MAX = 18.0;
   const IDLE_DELAY = 7.5;
 
   // Optional single CTA button — hidden when CONTACT_URL is empty
@@ -205,8 +205,9 @@ const ENTRANCE = {
   const wireCtrl = createWireRig(scene, car, L, CFG.hookX, WIRE_LEN);
   const shadowRig = createShadowRig(renderer, scene, L);
 
-  const defaultCamDist = () => CFG.camDist * ((stage.clientWidth / Math.max(1, stage.clientHeight)) < 0.62 ? 1.18 : 1.0);
-  const defaultCamY = () => CFG.camY + ((stage.clientWidth / Math.max(1, stage.clientHeight)) < 0.62 ? -0.22 : 0.0);
+  const isShortLand = () => stage.clientHeight <= 460 && (stage.clientWidth / Math.max(1, stage.clientHeight)) > 1.75;
+  const defaultCamDist = () => CFG.camDist * ((stage.clientWidth / Math.max(1, stage.clientHeight)) < 0.62 ? 1.18 : (isShortLand() ? 1.28 : 1.0));
+  const defaultCamY = () => CFG.camY + ((stage.clientWidth / Math.max(1, stage.clientHeight)) < 0.62 ? -0.22 : (isShortLand() ? -0.78 : 0.0));
   const camera = new THREE.PerspectiveCamera(24, 1.6, 0.05, 100);
   camera.layers.enable(1);
   let targetCamD = clamp(params.has('cam') ? CFG.camDist : defaultCamDist(), CAM_MIN, CAM_MAX), camD = targetCamD;
@@ -885,7 +886,8 @@ const ENTRANCE = {
     // Measurement-based compact switch (never a fixed breakpoint)
     const avail = Math.max(200, stage.clientWidth - 24);
     const naturalW = 12 + 40 + 6 + viewsSeg.getNaturalWidth() + 6 + 1 + 6 + extrasSeg.getNaturalWidth() + 6 + (16 + 14 + 8 + Math.max(chipTextW.a, chipTextW.b) + 16);
-    const compact = naturalW > avail;
+    const shortLandTight = stage.clientHeight <= 460 && naturalW > (avail - 240);
+    const compact = naturalW > avail || shortLandTight;
     dockEl.classList.toggle('compact', compact);
     viewsSeg.measure(compact); extrasSeg.measure(compact); extrasPopSeg.measure(true);
     viewsSeg.layout(compact); extrasSeg.layout(compact); extrasPopSeg.layout(true);
@@ -1252,7 +1254,7 @@ const ENTRANCE = {
     if (!window.__ready || !hsLayer) return;
     const cw = stage.clientWidth, ch = stage.clientHeight;
     if (cw < 2 || ch < 2) return;
-    const isMob = cw <= 720;
+    const isMob = cw <= 720 || ch <= 460;
     const moving = dragging || dropActive || entActive || camTween !== null || Math.abs(vel) > 0.0025 || (scrollProgress > 0.02 && !detailOn);
     const viewId = detectViewId();
     // Refresh static obstacle rects & car bounding box sparsely (zero layout reads per hotspot!)

@@ -27,8 +27,25 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
   const beatCap = document.getElementById('beatCap');
   const beatText = document.getElementById('beatText');
   const beatCta = document.getElementById('beatCta');
+  const scrollCue = document.getElementById('scrollCue');
   const finishBar = document.getElementById('finishBar');
   const finishLabel = document.getElementById('finishLabel');
+
+  // Wrap hero headline words once for spring mask-up reveal (60 ms stagger)
+  function buildHeroWords(text) {
+    beatText.innerHTML = text.split(' ').map((w, i) => `<span class="hw"><i style="--d:${i * 60}ms">${w}</i></span>`).join('');
+  }
+  buildHeroWords(COPY.heroLine);
+  let heroRevealed = false, scrollCueGone = false;
+  function revealHero(instant) {
+    heroRevealed = true;
+    if (instant || reduce) { beatCap.classList.add('no-mask', 'hero-shown'); }
+    else { beatCap.classList.remove('no-mask'); requestAnimationFrame(() => beatCap.classList.add('hero-shown')); }
+  }
+  function dismissScrollCue() {
+    if (scrollCueGone || !scrollCue) return;
+    scrollCueGone = true; scrollCue.classList.add('gone');
+  }
 
   const params = new URLSearchParams(location.search);
   let fixedT = params.has('t') ? parseFloat(params.get('t')) : null;
@@ -263,7 +280,8 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     moodEnvSwapped = false;
     moodPulse = 0.002;
     // Clear previous wake smoothly so new mode starts clean
-    ptrEnergy = 0; fluidWakeFrames = Math.min(fluidWakeFrames, 24);
+    ptrEnergy = 0;
+    dismissScrollCue(); fluidWakeFrames = Math.min(fluidWakeFrames, 24);
     kickFrame();
   }
 
@@ -422,8 +440,16 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
       lastCaption = beat.caption;
       beatCap.classList.add('swap');
       setTimeout(() => {
-        beatText.textContent = beat.caption;
-        beatCap.classList.toggle('hero-lead', Boolean(beat.isHero));
+        if (beat.isHero) {
+          beatText.classList.add('hero-words');
+          buildHeroWords(beat.caption);
+          beatCap.classList.add('hero-lead');
+          if (heroRevealed || reduce) beatCap.classList.add('hero-shown');
+        } else {
+          beatText.classList.remove('hero-words');
+          beatText.textContent = beat.caption;
+          beatCap.classList.remove('hero-lead');
+        }
         beatCta.hidden = !(beat.showCta && CFG.CONTACT_URL);
         beatCap.classList.remove('swap');
       }, 140);
@@ -440,13 +466,13 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
   if (!reduce && fixedT === null) {
     import('https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.mjs').then(({ default: Lenis }) => {
       lenis = new Lenis({ smoothWheel: true, syncTouch: false, lerp: 0.095 });
-      const onScroll = () => { scrollProgress = getScrollProgress(); syncStageVisibility(); kickFrame(); };
+      const onScroll = () => { scrollProgress = getScrollProgress(); if (scrollProgress > 0.004) dismissScrollCue(); syncStageVisibility(); kickFrame(); };
       lenis.on('scroll', onScroll);
       // Dedicated tiny rAF loop so Lenis NEVER deadlocks when the sticky 3D stage scrolls out of view!
       const lenisLoop = (ts) => { lenis.raf(ts); requestAnimationFrame(lenisLoop); };
       requestAnimationFrame(lenisLoop);
     }).catch(() => {});
-    window.addEventListener('scroll', () => { scrollProgress = getScrollProgress(); syncStageVisibility(); kickFrame(); }, { passive: true });
+    window.addEventListener('scroll', () => { scrollProgress = getScrollProgress(); if (scrollProgress > 0.004) dismissScrollCue(); syncStageVisibility(); kickFrame(); }, { passive: true });
   }
 
   /* ---------- resize ---------- */
@@ -935,6 +961,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     const pt = stageUv(e); dragging = true; lastX = e.clientX; lastY = e.clientY; vel = 0;
     ptrInside = true; ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
     ptrEnergy = 0;
+    dismissScrollCue();
     if (dropActive) { dropActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
     stage.classList.add('dragging'); try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     markInteract();
@@ -1398,6 +1425,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     renderAt(fixedT !== null ? fixedT : 0.5, false, fixedT !== null ? 1 : 0, true, null);
     await new Promise((res) => requestAnimationFrame(res));
     stage.classList.add('webgl-on');
+    revealHero(fixedT !== null || reduce);
     proxyReady = true; window.__ready = true;
     if (fixedT === null && !params.has('view') && !params.has('angle')) {
       loopT = 0.5;

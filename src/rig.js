@@ -331,8 +331,8 @@ export function createWeaveTextures() {
       const phase = (x + y) % 4;
       const hi = phase < 2;
       const g = ctx.createLinearGradient(
-        hi ? x * cell : x * cell,
-        hi ? y * cell : y * cell,
+        x * cell,
+        y * cell,
         hi ? (x + 1) * cell : x * cell,
         hi ? y * cell : (y + 1) * cell
       );
@@ -387,7 +387,7 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
   }
 
   const meshes = [];
-  const paintMats = [], carbonMats = [], allTextures = [], hiddenMats = [];
+  const paintMats = [], carbonMats = [], allTextures = [];
   const texSeen = new Set();
   let total = 0;
   const anisoCap = isLowEnd ? 4 : 8;
@@ -404,7 +404,6 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
     });
     if (isNeutral && hasDecalOnly) {
       o.visible = false;
-      matsArr.forEach((m) => { if (m && m.name && !hiddenMats.includes(m.name)) hiddenMats.push(m.name); });
       return;
     }
     matsArr.forEach((m) => {
@@ -507,7 +506,7 @@ export function placeCar(root, rig, samples, renderer, cfg, isLowEnd, reuseTrans
     const p2 = all[i].clone(); p2.z -= dz; samples.push(p2);
   }
   if (rig) rig.add(root);
-  return { placement, paintMats, carbonMats, allTextures, hiddenMats };
+  return { placement, paintMats, carbonMats, allTextures };
 }
 
 export function disposeModel(root) {

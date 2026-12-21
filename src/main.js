@@ -120,7 +120,12 @@ const ENTRANCE = {
   }
 
   const params = new URLSearchParams(location.search);
-  let fixedT = params.has('t') ? parseFloat(params.get('t')) : null;
+  const numParam = (k, def) => {
+    if (!params.has(k)) return def;
+    const v = parseFloat(params.get(k));
+    return Number.isFinite(v) ? v : def;
+  };
+  let fixedT = params.has('t') ? numParam('t', null) : null;
   const debugMode = params.has('debug');
   const overrideFile = params.get('file') || null;
   let reduce = false;
@@ -165,14 +170,14 @@ const ENTRANCE = {
 
   /* ---------- CFG (URL-overridable) ---------- */
   const CFG = {
-    length: parseFloat(params.get('len') || String(CFG_DEFAULTS.length)),
+    length: numParam('len', CFG_DEFAULTS.length),
     nose: params.get('nose') || CFG_DEFAULTS.nose,
-    hookX: parseFloat(params.get('hook') || String(CFG_DEFAULTS.hookX)),
+    hookX: numParam('hook', CFG_DEFAULTS.hookX),
     alignNose: params.get('align') !== '0' ? CFG_DEFAULTS.alignNose : false,
-    pivotZ: parseFloat(params.get('pz') || String(CFG_DEFAULTS.pivotZ)),
-    env: parseFloat(params.get('env') || String(CFG_DEFAULTS.env)),
-    camDist: parseFloat(params.get('cam') || String(CFG_DEFAULTS.camDist)),
-    camY: parseFloat(params.get('camy') || String(CFG_DEFAULTS.camY)),
+    pivotZ: numParam('pz', CFG_DEFAULTS.pivotZ),
+    env: numParam('env', CFG_DEFAULTS.env),
+    camDist: numParam('cam', CFG_DEFAULTS.camDist),
+    camY: numParam('camy', CFG_DEFAULTS.camY),
     livery: params.has('livery') ? (params.get('livery') === 'neutral' ? 'neutral' : 'original') : CFG_DEFAULTS.LIVERY,
     neutralColor: CFG_DEFAULTS.NEUTRAL_COLOR,
     CONTACT_URL: CFG_DEFAULTS.CONTACT_URL
@@ -212,7 +217,7 @@ const ENTRANCE = {
   camera.layers.enable(1);
   let targetCamD = clamp(params.has('cam') ? CFG.camDist : defaultCamDist(), CAM_MIN, CAM_MAX), camD = targetCamD;
   let targetCamX = 0, camXNow = 0;
-  let targetCamY = clamp(parseFloat(params.get('pan') || String(defaultCamY())), -1.85, 1.85), camYNow = targetCamY;
+  let targetCamY = clamp(numParam('pan', defaultCamY()), -1.85, 1.85), camYNow = targetCamY;
   let targetFov = 24, fovNow = 24;
   camera.position.set(0, camYNow, camD); camera.lookAt(0, camYNow, 0);
 
@@ -331,11 +336,6 @@ const ENTRANCE = {
     const changed = name !== currentMood;
     currentMood = name;
     document.documentElement.setAttribute('data-mood', name);
-    document.querySelectorAll('[data-mood-btn]').forEach((b) => {
-      const on = b.getAttribute('data-mood-btn') === name;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
     if (typeof syncMoodUI === 'function') syncMoodUI(name);
     const m = MOODS[name];
     if (instant || !changed || reduce) {
@@ -359,7 +359,7 @@ const ENTRANCE = {
   }
 
   /* ---------- surface-safe paint-finish switcher (600 ms lerp, never recolours baked livery) ---------- */
-  const hashFinish = (location.hash.match(/finish=([a-z]+)/i) || [])[1];
+  const hashFinish = ((location.hash.match(/finish=([a-z]+)/i) || [])[1] || '').toLowerCase();
   const initialFinishId = FINISHES.some((f) => f.id === hashFinish) ? hashFinish : 'gloss';
   let activeFinish = FINISHES.find((f) => f.id === initialFinishId) || FINISHES[0];
   let finishState = {
@@ -440,18 +440,19 @@ const ENTRANCE = {
   });
   finishLabel.textContent = activeFinish.label;
   finishBar.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
     const curId = (e.target && e.target.dataset && e.target.dataset.finish) || activeFinish.id;
     const idx = Math.max(0, FINISHES.findIndex((f) => f.id === curId));
-    const next = FINISHES[(idx + (e.key === 'ArrowRight' ? 1 : FINISHES.length - 1)) % FINISHES.length];
+    const step = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : FINISHES.length - 1;
+    const next = FINISHES[(idx + step) % FINISHES.length];
     setFinish(next.id, false);
     const targetBtn = finishBar.querySelector(`[data-finish="${next.id}"]`);
     if (targetBtn) targetBtn.focus();
   });
   window.addEventListener('hashchange', () => {
-    const m = location.hash.match(/finish=([a-z]+)/i);
-    if (m && FINISHES.some((f) => f.id === m[1])) setFinish(m[1], false);
+    const id = ((location.hash.match(/finish=([a-z]+)/i) || [])[1] || '').toLowerCase();
+    if (id && FINISHES.some((f) => f.id === id)) setFinish(id, false);
   });
 
   /* ---------- timeline: pure function of loop time t (0..4 s) ---------- */
@@ -475,7 +476,7 @@ const ENTRANCE = {
 
   /* ---------- scroll story beats (Lenis 1.1.18 pinned) ---------- */
   let scrollProgress = 0, scrollBlend = 0, inCloseUp = false, activeBeatId = 'hero';
-  let lastCaption = '';
+  let lastCaption = '', capSwapTimer = null;
   function getScrollProgress() {
     if (reduce || !storyWrap) return 0;
     const rect = storyWrap.getBoundingClientRect();
@@ -511,8 +512,9 @@ const ENTRANCE = {
     activeBeatId = beat.id;
     if (beat.caption !== lastCaption) {
       lastCaption = beat.caption;
+      clearTimeout(capSwapTimer);
       beatCap.classList.add('swap');
-      setTimeout(() => {
+      capSwapTimer = setTimeout(() => {
         if (beat.isHero) {
           beatText.classList.add('hero-words');
           buildHeroWords(beat.caption);
@@ -634,7 +636,7 @@ const ENTRANCE = {
   let currentModelRoot = null, savedPlacement = null;
   let proxyReady = false, fullReady = false, fullLoading = false, introPulse = -1;
   let targetOffset = 0, offset = 0, vel = 0, dragging = false, lastX = 0, lastY = 0, lastInteract = -99;
-  let ptrInside = false, ptrHasPos = false, ptrUvX = -10, ptrUvY = -10, ptrPrevUvX = -10, ptrPrevUvY = -10;
+  let ptrHasPos = false, ptrUvX = -10, ptrUvY = -10, ptrPrevUvX = -10, ptrPrevUvY = -10;
   let ptrVelX = 0, ptrVelY = 0, ptrEnergy = 0, ptrX = -1000, ptrY = -1000, fluidWakeFrames = 0;
   let loopT = 0, loopRate = 1, fxMix = 1, hasInteracted = false, currentAng = 0;
   let pendX = 0, pendXVel = 0, pendZ = 0, pendZVel = 0, cableRing = 0, cableRingVel = 0;
@@ -941,6 +943,26 @@ const ENTRANCE = {
   }
   dockChip.addEventListener('click', () => setDetail(!detailOn));
 
+  function scrollStageToTop() {
+    if (window.scrollY <= 4) return;
+    const rect = storyWrap ? storyWrap.getBoundingClientRect() : null;
+    const insideSticky = rect && rect.bottom >= window.innerHeight - 2;
+    if (insideSticky) {
+      if (lenis) lenis.scrollTo(0, { immediate: true });
+      else window.scrollTo(0, 0);
+      scrollProgress = 0; scrollBlend = 0;
+    } else {
+      if (lenis) lenis.scrollTo(0);
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+  function cancelDropAndEntrance() {
+    if (dropActive || entActive) {
+      dropActive = false; entActive = false; dropY = 0; dropYaw = 0;
+      chromeShown = true; stage.classList.remove('dropping');
+      if (!heroRevealed) revealHero(true);
+    }
+  }
   function replayFromDock() {
     const r = DOCK_VIEWS[viewsSeg.getActive()].roll;
     try {
@@ -949,6 +971,7 @@ const ENTRANCE = {
         { duration: reduce ? 1 : SPRING_MS * 1.5, easing: DOCK_SPRING ? DOCK_SPRING.css : 'cubic-bezier(.2,.8,.2,1)' }
       );
     } catch (_) {}
+    scrollStageToTop();
     camTween = null; activeView = null; setViewBtn(null);
     targetOffset = 0; offset = 0; vel = 0;
     targetCamD = defaultCamDist(); targetCamY = defaultCamY(); targetCamX = 0;
@@ -961,19 +984,18 @@ const ENTRANCE = {
     const baseLoopAng = timeline(fixedT !== null ? fixedT : loopT).angle;
     if (name === 'reset') {
       activeView = null; vel = 0;
+      scrollStageToTop();
       startCamTween(0, defaultCamDist(), defaultCamY(), 0);
       setViewBtn(null);
       if (detailOn) { detailOn = false; loupeToggle = false; dockChip.setAttribute('aria-pressed', 'false'); stage.setAttribute('data-detail', 'off'); layoutDock(); }
-      if (window.scrollY > 4) {
-        if (lenis) lenis.scrollTo(0); else window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
       if (!skipIdleMark) { fireDockPulse(); markInteract(); }
       return;
     }
     const v = VIEW_PRESETS[name]; if (!v) return;
     const vIdx = DOCK_VIEWS.findIndex((d) => d.id === name);
     activeView = name; vel = 0;
-    if (dropActive || entActive) { dropActive = false; entActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
+    if (!skipIdleMark) scrollStageToTop();
+    cancelDropAndEntrance();
     if (vIdx >= 0) { viewsSeg.setActive(vIdx, true); setNeedle(DOCK_VIEWS[vIdx].roll); }
     if (skipIdleMark) {
       targetOffset = offset = v.angle - baseLoopAng;
@@ -1046,18 +1068,18 @@ const ENTRANCE = {
   });
 
   stage.addEventListener('pointerenter', (e) => {
-    const pt = stageUv(e); ptrInside = true; ptrHasPos = true;
+    const pt = stageUv(e); ptrHasPos = true;
     ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
   });
-  stage.addEventListener('pointerleave', () => { ptrInside = false; ptrHasPos = false; });
+  stage.addEventListener('pointerleave', () => { ptrHasPos = false; });
   stage.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) return;
     camTween = null;
     const pt = stageUv(e); dragging = true; lastX = e.clientX; lastY = e.clientY; vel = 0;
-    ptrInside = true; ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
+    ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
     ptrEnergy = 0;
     dismissScrollCue();
-    if (dropActive || entActive) { dropActive = false; entActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
+    cancelDropAndEntrance();
     stage.classList.add('dragging'); try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     markInteract();
   });
@@ -1118,7 +1140,14 @@ const ENTRANCE = {
   window.addEventListener('keydown', (e) => {
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName))) return;
-    if (e.key === 'Escape' && extrasOpen) { e.preventDefault(); setExtrasOpen(false, true); return; }
+    if (e.key === 'Escape') {
+      if (extrasOpen) { e.preventDefault(); setExtrasOpen(false, true); return; }
+      const openHs = document.querySelectorAll('.hs.open');
+      if (openHs.length) {
+        openHs.forEach((el) => { el.classList.remove('open'); const d = el.querySelector('.hs-dot'); if (d) d.setAttribute('aria-expanded', 'false'); });
+        return;
+      }
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const lk = e.key.toLowerCase();
     if (lk >= '1' && lk <= '4') { goView(DOCK_VIEWS[+lk - 1].id, false); return; }
@@ -1673,8 +1702,8 @@ const ENTRANCE = {
       goView(params.get('view'), true); offset = targetOffset; camD = targetCamD; camYNow = targetCamY;
       hasInteracted = true; lastInteract = nowSec();
     } else if (params.has('angle')) {
-      targetOffset = offset = (parseFloat(params.get('angle')) * PI / 180) - timeline(0.5).angle;
-      hasInteracted = true; lastInteract = nowSec();
+      const a = numParam('angle', NaN);
+      if (Number.isFinite(a)) { targetOffset = offset = (a * PI / 180) - timeline(0.5).angle; hasInteracted = true; lastInteract = nowSec(); }
     }
 
     // Warm up frame & crossfade poster -> live WebGL under brief intro flash
@@ -1704,6 +1733,7 @@ const ENTRANCE = {
     }
   } catch (err) {
     console.error(err);
+    hideLoadHair();
     fallbackEl.style.display = 'grid';
     return;
   }

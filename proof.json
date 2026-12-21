@@ -7,19 +7,19 @@
   "isSoftwareRenderer": true,
   "sizes": {
     "originalBytes": 37516152,
-    "posterAvifBytes": 15329,
-    "posterWebpBytes": 17960,
+    "posterAvifBytes": 17488,
+    "posterWebpBytes": 28250,
     "proxyBytes": 1417340,
     "fullDesktopBytes": 8965332,
     "fullMobileBytes": 3363556
   },
   "timings": {
-    "fcpMs": 1916,
-    "posterEndMs": 285,
-    "proxyDownloadMs": 1884,
-    "firstInteractiveMs": 7628,
-    "fullDownloadMs": 16789,
-    "fullReadyMs": 28336
+    "fcpMs": 2124,
+    "posterEndMs": 396,
+    "proxyDownloadMs": 1890,
+    "firstInteractiveMs": 7595,
+    "fullDownloadMs": 16492,
+    "fullReadyMs": 31447
   },
   "fps": null,
   "fpsNote": "Omitted: no physical GPU on measurement host (software renderer)."

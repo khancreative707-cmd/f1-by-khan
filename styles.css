@@ -1,4 +1,4 @@
-/* F1 by Khan — Editorial full-screen studio stage, three lighting moods, quiet mono controls, rolling tire loader */
+/* F1 by Khan — Editorial full-screen studio stage, three lighting moods, quiet mono controls */
 :root {
   --paper: #f8f9fa;
   --paper-fade: #eceef1;
@@ -18,14 +18,6 @@
   --font-display: "Unbounded", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  --dock-bg: #141517;
-  --dock-line: rgba(255, 255, 255, .08);
-  --dock-ink: rgba(255, 255, 255, .74);
-  --dock-ink-hi: #ffffff;
-  --dock-active-bg: rgba(255, 255, 255, .14);
-  --dock-circle-bg: #fcfcfc;
-  --dock-circle-ink: #141517;
-  --dock-shadow: 0 18px 36px -10px rgba(16, 21, 20, .28), 0 6px 16px -4px rgba(16, 21, 20, .14);
   color-scheme: light;
 }
 [data-mood="carbon"] {
@@ -42,14 +34,6 @@
   --mint: #67e0d2;
   --mint-ink: #84ece0;
   --dot-rgb: 214, 236, 242;
-  --dock-bg: #171c22;
-  --dock-line: rgba(216, 240, 246, .14);
-  --dock-ink: rgba(232, 242, 246, .70);
-  --dock-ink-hi: #ffffff;
-  --dock-active-bg: rgba(103, 224, 210, .18);
-  --dock-circle-bg: #eef7f6;
-  --dock-circle-ink: #10151a;
-  --dock-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 20px 44px -10px rgba(0, 0, 0, .62), 0 6px 18px -4px rgba(0, 0, 0, .42);
   color-scheme: dark;
 }
 [data-mood="tunnel"] {
@@ -66,14 +50,6 @@
   --mint: #f4ae60;
   --mint-ink: #f8c280;
   --dot-rgb: 245, 228, 208;
-  --dock-bg: #1e1815;
-  --dock-line: rgba(248, 226, 200, .14);
-  --dock-ink: rgba(246, 234, 220, .72);
-  --dock-ink-hi: #fff8ef;
-  --dock-active-bg: rgba(243, 154, 58, .22);
-  --dock-circle-bg: #f8efe4;
-  --dock-circle-ink: #1b1411;
-  --dock-shadow: inset 0 1px 0 rgba(255, 230, 198, .09), 0 20px 44px -10px rgba(0, 0, 0, .65), 0 6px 18px -4px rgba(0, 0, 0, .44);
   color-scheme: dark;
 }
 
@@ -486,61 +462,6 @@ body {
   background: var(--paper);
 }
 
-/* Rolling F1 slick tire loading screen with softly vignetted dot-grid */
-.loader {
-  position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 18px;
-  background-color: var(--paper);
-  background-image: radial-gradient(rgba(var(--dot-rgb), .18) 1px, transparent 1px);
-  background-size: 22px 22px; background-position: center;
-  color: var(--ink-soft); font: 500 max(10px, calc(var(--u) * 8.2 / 720)) / 1 var(--font-mono);
-  letter-spacing: .12em; text-transform: uppercase;
-  transition: opacity .42s cubic-bezier(.22, .61, .36, 1); z-index: 5;
-}
-.loader::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, rgba(252, 252, 252, 0) 22%, color-mix(in srgb, var(--paper) 88%, transparent) 72%, var(--paper) 100%);
-}
-.loader.done { opacity: 0; pointer-events: none; }
-.load-stage { position: relative; width: min(320px, 74vw); height: 78px; z-index: 1; }
-.load-track { position: absolute; left: 0; right: 0; bottom: 10px; height: 1px; background: var(--rule); }
-.load-fill {
-  position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: var(--ink);
-  transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform .18s cubic-bezier(.22, .61, .36, 1);
-}
-.load-ticks {
-  position: absolute; left: 0; right: 0; bottom: 4px; height: 5px;
-  background: repeating-linear-gradient(90deg, rgba(var(--dot-rgb), .22) 0 1px, transparent 1px 25%);
-  opacity: .55;
-}
-.tire-runner {
-  position: absolute; left: 0; bottom: 8px; width: 52px; height: 52px; margin-left: -26px;
-  transform: translateX(calc(var(--p, 0) * var(--track-w, 280px)));
-  transition: transform .18s cubic-bezier(.22, .61, .36, 1);
-  will-change: transform;
-}
-.tire-shadow {
-  position: absolute; left: 50%; bottom: 1px; width: 34px; height: 4px; margin-left: -17px;
-  border-radius: 50%; background: radial-gradient(ellipse at center, rgba(16, 21, 20, .28), rgba(16, 21, 20, 0) 72%);
-}
-.tire-streaks { position: absolute; right: 50px; top: 50%; width: 30px; height: 22px; margin-top: -11px; pointer-events: none; }
-.tire-streaks span {
-  position: absolute; right: 0; height: 1px; background: var(--ink-soft); border-radius: 1px;
-  opacity: 0; animation: streak .65s ease-out infinite;
-}
-.tire-streaks span:nth-child(1) { top: 4px; width: 14px; animation-delay: 0s; }
-.tire-streaks span:nth-child(2) { top: 11px; width: 22px; animation-delay: .18s; }
-.tire-streaks span:nth-child(3) { top: 18px; width: 10px; animation-delay: .36s; }
-.tire-wheel { width: 52px; height: 52px; display: block; animation: tireSpin .82s linear infinite; transform-origin: 50% 50%; }
-.load-meta { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-.load-pct { color: var(--ink); font-size: max(11px, calc(var(--u) * 9.5 / 720)); letter-spacing: .16em; }
-.load-sub { color: var(--ink-soft); font-size: max(9px, calc(var(--u) * 7.2 / 720)); letter-spacing: .12em; opacity: .78; }
-@keyframes tireSpin { to { transform: rotate(360deg); } }
-@keyframes streak {
-  0% { opacity: 0; transform: translateX(6px) scaleX(.5); }
-  25% { opacity: .45; }
-  100% { opacity: 0; transform: translateX(-18px) scaleX(1.1); }
-}
-
 /* ---------- proof & contact section (one-shot orange hairline scan sweep, no per-element fade) ---------- */
 .proof-sec { position: relative; overflow: hidden; }
 .proof-sec::after {
@@ -699,6 +620,4 @@ footer {
   .dock, .dock *, .dock-pop, .dock-pop *, .dock-pulse.go, .sc-line i, .hs, .hs *, .hs-line path { animation: none !important; transition: none !important; }
   .hero-words .hw > i { transform: none !important; opacity: 1 !important; transition: none !important; }
   .sc-line i { transform: scaleY(1) !important; opacity: .7 !important; }
-  .tire-wheel, .tire-streaks span { animation: none; }
-  .tire-streaks { display: none; }
 }

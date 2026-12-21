@@ -31,6 +31,65 @@ const ENTRANCE = {
   }, { threshold: 0.12 }) : null;
   document.querySelectorAll('.reveal').forEach((el) => { if (ioReveal) ioReveal.observe(el); else el.classList.remove('pre'); });
 
+  // Proof section: populate measured metrics exclusively from proof.json, wire optional contact block, one-shot orange scan sweep
+  const proofSec = document.getElementById('proof');
+  const proofStrip = document.getElementById('proofStrip');
+  const proofMeta = document.getElementById('proofMeta');
+  const proofContact = document.getElementById('proofContact');
+  const proofCta = document.getElementById('proofCta');
+  const proofReply = document.getElementById('proofReply');
+  if (proofSec && 'IntersectionObserver' in window) {
+    const ioScan = new IntersectionObserver((es) => {
+      es.forEach((e) => { if (e.isIntersecting) { proofSec.classList.add('scanned'); ioScan.disconnect(); } });
+    }, { threshold: 0.18 });
+    ioScan.observe(proofSec);
+  }
+  if (proofContact && CFG_DEFAULTS.CONTACT_EMAIL) {
+    const subj = encodeURIComponent('3D web showcase inquiry');
+    proofCta.href = `mailto:${CFG_DEFAULTS.CONTACT_EMAIL}?subject=${subj}`;
+    proofContact.hidden = false;
+    if (proofReply && CFG_DEFAULTS.REPLY_PROMISE) {
+      proofReply.textContent = CFG_DEFAULTS.REPLY_PROMISE;
+      proofReply.hidden = false;
+    }
+  }
+  if (proofStrip && proofMeta) {
+    const fmtMB = (b) => (typeof b === 'number' && b > 0) ? `${(b / (1024 * 1024)).toFixed(b >= 10 * 1024 * 1024 ? 1 : 2)}\u00a0MB` : '—';
+    const fmtMs = (ms) => (typeof ms === 'number' && ms >= 0) ? (ms >= 1000 ? `${(ms / 1000).toFixed(2)}\u00a0s` : `${Math.round(ms)}\u00a0ms`) : '—';
+    fetch('./proof.json', { cache: 'no-cache' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d || !d.sizes || !d.timings) return;
+        const cards = [
+          {
+            k: 'Model size',
+            v: `${fmtMB(d.sizes.originalBytes)} → ${fmtMB(d.sizes.fullDesktopBytes)}`,
+            sub: `Proxy ${fmtMB(d.sizes.proxyBytes)} · Mobile ${fmtMB(d.sizes.fullMobileBytes)}`
+          },
+          {
+            k: 'First frame',
+            v: fmtMs(d.timings.fcpMs ?? d.timings.posterEndMs),
+            sub: `Interactive proxy ${fmtMs(d.timings.firstInteractiveMs)}`
+          },
+          {
+            k: 'Full model in',
+            v: fmtMs(d.timings.fullReadyMs),
+            sub: `Download ${fmtMs(d.timings.fullDownloadMs)} · streamed after paint`
+          }
+        ];
+        // Omit FPS completely when no real GPU is present on the measurement host
+        if (typeof d.fps === 'number' && Number.isFinite(d.fps) && d.fps > 0) {
+          cards.push({ k: 'Frame rate', v: `${Math.round(d.fps)} fps`, sub: 'Median over 2 s after full swap' });
+        }
+        proofStrip.innerHTML = cards.map((c) => (
+          `<div class="proof-stat"><div class="proof-k">${c.k}</div><div class="proof-v">${c.v}</div><div class="proof-sub">${c.sub}</div></div>`
+        )).join('');
+        const gpuNote = d.isSoftwareRenderer ? ' · Software renderer (no GPU; frame rate omitted)' : '';
+        proofMeta.textContent = `Measured ${d.measuredAt || ''} · ${d.device || ''} · ${d.network || ''}${gpuNote}`.replace(/\s+·\s+$/g, '');
+      })
+      .catch(() => {});
+  }
+
   const storyWrap = document.getElementById('storyWrap');
   const stage = document.getElementById('stage');
   const loadHairline = document.getElementById('loadHairline');

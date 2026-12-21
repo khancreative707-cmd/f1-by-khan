@@ -17,7 +17,7 @@ export const CFG_DEFAULTS = {
   env: 1.15,
   camDist: 12.6,
   camY: -0.02,
-  LIVERY: 'neutral',          // 'neutral' | 'original' (URL override: ?livery=original)
+  LIVERY: 'original',         // 'original' | 'neutral' (URL override: ?livery=neutral)
   NEUTRAL_COLOR: '#101514',   // near-black studio paint base for neutral livery
   CONTACT_EMAIL: '',          // Leave empty to hide contact block (never invent an address)
   REPLY_PROMISE: '',          // Optional line shown under contact button only when filled in

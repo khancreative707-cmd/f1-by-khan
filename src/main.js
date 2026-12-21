@@ -173,7 +173,7 @@ const ENTRANCE = {
     env: parseFloat(params.get('env') || String(CFG_DEFAULTS.env)),
     camDist: parseFloat(params.get('cam') || String(CFG_DEFAULTS.camDist)),
     camY: parseFloat(params.get('camy') || String(CFG_DEFAULTS.camY)),
-    livery: params.get('livery') === 'original' ? 'original' : CFG_DEFAULTS.LIVERY,
+    livery: params.has('livery') ? (params.get('livery') === 'neutral' ? 'neutral' : 'original') : CFG_DEFAULTS.LIVERY,
     neutralColor: CFG_DEFAULTS.NEUTRAL_COLOR,
     CONTACT_URL: CFG_DEFAULTS.CONTACT_URL
   };

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { MANIFEST, CFG_DEFAULTS, COPY, BEATS, FINISHES } from './config.js';
+import { MANIFEST, CFG_DEFAULTS, COPY, BEATS, FINISHES, HOTSPOTS } from './config.js';
 import {
   makeMaskMat,
   makeFluidAdvectMat,
@@ -1136,6 +1136,144 @@ const ENTRANCE = {
     if (fluidWakeFrames > 0) fluidWakeFrames--;
   }
 
+  const hsLayer = document.getElementById('hsLayer');
+  const hsItems = HOTSPOTS.map((h, idx) => {
+    const anchor = new THREE.Object3D();
+    anchor.position.set(h.pos[0], h.pos[1], h.pos[2]);
+    car.add(anchor);
+    const localN = new THREE.Vector3(h.normal[0], h.normal[1], h.normal[2]).normalize();
+    const wrap = document.createElement('div');
+    wrap.className = 'hs';
+    wrap.style.setProperty('--hs-d', (idx * 70) + 'ms');
+    const dot = document.createElement('button');
+    dot.type = 'button'; dot.className = 'hs-dot'; dot.tabIndex = -1;
+    dot.setAttribute('aria-label', `${h.label}: ${h.detail}`);
+    dot.setAttribute('aria-expanded', 'false');
+    dot.innerHTML = `<span class="hs-num">${h.mnum || h.num}</span>`;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'hs-line'); svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M0,0 L28,-28 L96,-28');
+    svg.appendChild(path);
+    const card = document.createElement('div');
+    card.className = 'hs-card';
+    card.innerHTML = `<div class="hs-lbl">${h.label}</div><div class="hs-desc">${h.detail}</div>`;
+    wrap.append(svg, card, dot);
+    hsLayer.appendChild(wrap);
+    let hoverFired = false;
+    dot.addEventListener('pointerenter', () => {
+      wrap.classList.add('hot');
+      if (!hoverFired) { hoverFired = true; fireDockPulse(); }
+    });
+    dot.addEventListener('pointerleave', () => { wrap.classList.remove('hot'); hoverFired = false; });
+    dot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !wrap.classList.contains('open');
+      hsItems.forEach((o) => { o.wrap.classList.remove('open'); o.dot.setAttribute('aria-expanded', 'false'); });
+      if (willOpen) { wrap.classList.add('open'); dot.setAttribute('aria-expanded', 'true'); fireDockPulse(); }
+    });
+    return { h, anchor, localN, wrap, dot, path, card, visible: false };
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.hs')) hsItems.forEach((o) => { o.wrap.classList.remove('open'); o.dot.setAttribute('aria-expanded', 'false'); });
+  });
+  const hsWorldPos = new THREE.Vector3(), hsWorldN = new THREE.Vector3(), hsToCam = new THREE.Vector3(), hsQuat = new THREE.Quaternion(), hsProj = new THREE.Vector3();
+  const rectOverlaps = (a, b, pad = 6) => !(a.r + pad < b.l || b.r + pad < a.l || a.b + pad < b.t || b.b + pad < a.t);
+  let hsFrameTick = 0, cachedObs = null;
+  function detectViewId() {
+    if (activeView) return activeView;
+    const deg = ((currentAng * 180 / PI) % 360 + 360) % 360;
+    const d = deg > 180 ? 360 - deg : deg;
+    if (targetCamD < 6.5) return 'nose';
+    if (d < 22) return 'roof';
+    if (d < 68) return '34';
+    return 'side';
+  }
+  function updateHotspots() {
+    if (!window.__ready || !hsLayer) return;
+    const cw = stage.clientWidth, ch = stage.clientHeight;
+    if (cw < 2 || ch < 2) return;
+    const isMob = cw <= 720;
+    const moving = dragging || dropActive || entActive || camTween !== null || Math.abs(vel) > 0.0025 || (scrollProgress > 0.02 && !detailOn);
+    const viewId = detectViewId();
+    // Refresh static obstacle rects & car bounding box sparsely (zero layout reads per hotspot!)
+    if (!isMob && !moving) computeBB();
+    if (!cachedObs || (++hsFrameTick % 20 === 0)) {
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect(); const sr = stage.getBoundingClientRect();
+        return r.width > 0 ? { l: r.left - sr.left, t: r.top - sr.top, r: r.right - sr.left, b: r.bottom - sr.top } : null;
+      };
+      cachedObs = [box(dockEl), box(beatCap), box(finishBar)].filter(Boolean);
+    }
+    const placed = [];
+    car.getWorldQuaternion(hsQuat);
+    for (let i = 0; i < hsItems.length; i++) {
+      const it = hsItems[i];
+      const allowedView = detailOn || it.h.views.includes(viewId);
+      const allowedMob = !isMob || it.h.mobile;
+      if (moving || !allowedView || !allowedMob) {
+        if (it.visible) { it.visible = false; it.wrap.classList.remove('show', 'open'); it.dot.tabIndex = -1; }
+        continue;
+      }
+      it.anchor.getWorldPosition(hsWorldPos);
+      hsWorldN.copy(it.localN).applyQuaternion(hsQuat).normalize();
+      hsToCam.subVectors(camera.position, hsWorldPos).normalize();
+      if (hsWorldN.dot(hsToCam) < 0.12) {
+        if (it.visible) { it.visible = false; it.wrap.classList.remove('show', 'open'); it.dot.tabIndex = -1; }
+        continue;
+      }
+      hsProj.copy(hsWorldPos).project(camera);
+      const sx = (hsProj.x * 0.5 + 0.5) * cw;
+      const sy = (1 - (hsProj.y * 0.5 + 0.5)) * ch;
+      if (sx < 16 || sx > cw - 16 || sy < 16 || sy > ch - 16) {
+        if (it.visible) { it.visible = false; it.wrap.classList.remove('show', 'open'); it.dot.tabIndex = -1; }
+        continue;
+      }
+      // Position anchor strictly at exact projected car part; push label OUTSIDE car hull via dynamic 45° elbow leader!
+      if (!isMob && (bb.x1 - bb.x0) < 20) computeBB();
+      const carLeftPx = clamp(bb.x0 * K / Math.max(1, W) * cw, 0, cw);
+      const carRightPx = clamp(bb.x1 * K / Math.max(1, W) * cw, 0, cw);
+      let goLeft = it.h.side === 'left';
+      if (!isMob && goLeft && carLeftPx < 275) goLeft = false;
+      if (!isMob && !goLeft && cw - carRightPx < 275) goLeft = true;
+      it.wrap.classList.toggle('left', goLeft);
+      it.wrap.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+
+      const cardW = isMob ? 176 : 210, cardH = isMob ? 62 : 56;
+      const targetEdgeX = isMob
+        ? (sx > cw * 0.5 ? sx - 18 : sx + 18)
+        : (goLeft ? Math.min(sx - 68, carLeftPx - 56) : Math.max(sx + 68, carRightPx + 56));
+      const clampedEdgeX = isMob ? targetEdgeX : (goLeft ? Math.max(cardW + 24, targetEdgeX) : Math.min(cw - cardW - 24, targetEdgeX));
+      let ox = isMob ? (sx > cw * 0.5 ? -cardW - 14 : 18) : (goLeft ? (clampedEdgeX - sx - cardW) : (clampedEdgeX - sx + 8));
+      let elbowY = -28;
+      let oy = isMob ? -20 : (elbowY - 14);
+      const blockers = cachedObs.concat(placed);
+      const makeRect = (dx, dy) => ({ l: sx + dx, t: sy + dy, r: sx + dx + cardW, b: sy + dy + cardH });
+      let rect = makeRect(ox, oy);
+      if (blockers.some((b) => rectOverlaps(rect, b))) {
+        const tries = [elbowY - 56, elbowY + 46, elbowY - 96, elbowY + 92];
+        for (const ey of tries) {
+          const cand = makeRect(ox, ey - 14);
+          if (cand.t > 14 && cand.b < ch - 14 && !blockers.some((b) => rectOverlaps(cand, b))) {
+            elbowY = ey; oy = ey - 14; rect = cand; break;
+          }
+        }
+      }
+      if (!isMob) {
+        const dir = goLeft ? -1 : 1;
+        const elbowX = dir * Math.min(44, Math.max(18, Math.abs(elbowY)));
+        const endX = clampedEdgeX - sx;
+        const len = Math.ceil(Math.hypot(elbowX, elbowY) + Math.abs(endX - elbowX)) + 4;
+        it.path.style.strokeDasharray = String(len);
+        it.path.setAttribute('d', `M0,0 L${elbowX.toFixed(1)},${elbowY.toFixed(1)} L${endX.toFixed(1)},${elbowY.toFixed(1)}`);
+      }
+      placed.push(rect);
+      it.card.style.transform = `translate3d(${Math.round(ox)}px, ${Math.round(oy)}px, 0)`;
+      if (!it.visible) { it.visible = true; it.wrap.classList.add('show'); it.dot.tabIndex = 0; }
+    }
+  }
+
   /* ---------- render & main loop ---------- */
   let slowFrames = 0, fastFrames = 0;
   function renderAt(t, usePhysics, mixVal, forceShadow, overrideAng) {
@@ -1191,6 +1329,7 @@ const ENTRANCE = {
     const idleSec = nowSec() - lastInteract;
     const modeLabel = dropActive ? 'HOIST' : (scrollBlend > 0.5 ? 'SCROLL' : (hasInteracted && !dragging && idleSec < IDLE_DELAY ? `HOLD ${(IDLE_DELAY - idleSec).toFixed(1)}S` : (dragging ? 'DRAG' : 'AUTO')));
     updateHud(S, deg, fm, modeLabel);
+    updateHotspots();
   }
 
   function frame(rafTs) {

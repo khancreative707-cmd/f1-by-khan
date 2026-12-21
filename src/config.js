@@ -85,6 +85,59 @@ export const BEATS = [
   }
 ];
 
+/* Four model-space hotspot anchors (car-local coordinates: +Y nose, -Y rear wing, +Z roof, -X viewer-facing side in Side view).
+   Copy is strictly generic & factual — no team or sponsor names. */
+export const HOTSPOTS = [
+  {
+    id: 'front-wing',
+    num: 1,
+    mnum: 1,
+    label: 'Front wing',
+    detail: 'Multi-element flap profile feeding the underfloor and front brake ducts.',
+    pos: [-0.22, 1.72, 0.06],
+    normal: [-0.30, 0.0, 0.95],
+    views: ['nose', '34', 'roof'],
+    side: 'right',
+    mobile: true
+  },
+  {
+    id: 'halo',
+    num: 2,
+    mnum: 0,
+    label: 'Halo',
+    detail: 'Titanium cockpit protection hoop tied into the forward roll structure.',
+    pos: [-0.02, 0.09, 0.57],
+    normal: [-0.45, 0.0, 0.89],
+    views: ['roof', '34', 'side'],
+    side: 'left',
+    mobile: false
+  },
+  {
+    id: 'sidepod',
+    num: 3,
+    mnum: 2,
+    label: 'Sidepod',
+    detail: 'Undercut radiator inlet guiding airflow cleanly along the floor edge.',
+    pos: [-0.42, -0.32, 0.30],
+    normal: [-0.82, 0.0, 0.57],
+    views: ['side', '34', 'roof'],
+    side: 'right',
+    mobile: true
+  },
+  {
+    id: 'rear-wing',
+    num: 4,
+    mnum: 0,
+    label: 'Rear wing',
+    detail: 'Twin-element upper flap and endplate balancing drag and rear downforce.',
+    pos: [-0.16, -1.85, 0.42],
+    normal: [-0.55, 0.0, 0.83],
+    views: ['side', '34', 'roof'],
+    side: 'left',
+    mobile: false
+  }
+];
+
 /* Four neutral paint finishes. With LIVERY: 'neutral', body paint maps are replaced with NEUTRAL_COLOR (#101514)
    and separate decal/number meshes are hidden; Carbon applies a crisp procedural twill weave to the body panels.
    With ?livery=original, baked livery textures are left untouched and only surface parameters shift. */

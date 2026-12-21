@@ -220,6 +220,82 @@ body {
 .finish-swatch:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 .stage.dropping .finish-bar { opacity: 0; pointer-events: none; }
 
+/* ---------- model-space hotspot callouts (HUD language, batch transform, 70 ms stagger, fast exit) ---------- */
+.hs-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.hs {
+  position: absolute; left: 0; top: 0; will-change: transform, opacity;
+  opacity: 0; pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.hs.show { opacity: 1; transition: opacity 260ms ease var(--hs-d, 0ms); }
+.hs-dot {
+  position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; padding: 0; border: 0;
+  border-radius: 50%; background: var(--dock-mint, #8cd1bd); cursor: pointer;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #8cd1bd 28%, transparent);
+  transform: scale(0); pointer-events: none;
+  transition: transform 160ms ease, box-shadow 200ms ease;
+  display: grid; place-items: center; color: #101514;
+  font: 600 9px/1 var(--font-mono);
+}
+.hs-dot::after { content: ""; position: absolute; inset: -19px; } /* 44 x 44 px tap target */
+.hs.show .hs-dot {
+  transform: scale(1); pointer-events: auto;
+  transition: transform 420ms var(--dock-ease) var(--hs-d, 0ms), box-shadow 200ms ease;
+}
+.hs-dot:focus-visible { outline: 2px solid #2f7f69; outline-offset: 4px; }
+.hs-dot .hs-num { display: none; }
+.hs.hot .hs-dot, .hs-dot:hover { box-shadow: 0 0 0 6px color-mix(in srgb, #8cd1bd 42%, transparent); }
+
+.hs-line {
+  position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible;
+  pointer-events: none;
+}
+.hs-line path {
+  fill: none; stroke: var(--mint-ink, #2f7f69); stroke-width: 1; stroke-opacity: .80;
+  stroke-dasharray: 520; stroke-dashoffset: 520;
+  transition: stroke-dashoffset 180ms ease;
+}
+.hs.show .hs-line path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset var(--dock-dur, 520ms) var(--dock-ease) var(--hs-d, 0ms);
+}
+.hs-card {
+  position: absolute; left: 0; top: 0; width: 210px; pointer-events: none;
+  opacity: 0; transform: translateY(6px);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.hs.show .hs-card {
+  opacity: 1; transform: translateY(0);
+  transition: opacity 320ms ease calc(var(--hs-d, 0ms) + 80ms), transform var(--dock-dur, 520ms) var(--dock-ease) calc(var(--hs-d, 0ms) + 80ms);
+}
+.hs-lbl {
+  font: 500 10px / 1.2 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink);
+}
+.hs-desc {
+  margin-top: 4px; font: 400 11px / 1.45 var(--font-mono); letter-spacing: .01em;
+  color: var(--ink-soft);
+}
+.hs.hot .hs-lbl { color: var(--mint-ink); }
+.hs.left .hs-card { text-align: right; }
+
+@media (max-width: 720px) {
+  .hs-dot { left: -11px; top: -11px; width: 22px; height: 22px; }
+  .hs-dot::after { inset: -11px; } /* 44 x 44 px tap target */
+  .hs-dot .hs-num { display: block; }
+  .hs-line { display: none; }
+  .hs-card {
+    background: color-mix(in srgb, var(--paper) 88%, transparent); border: 1px solid var(--surface-line);
+    padding: 8px 10px; border-radius: 6px; width: 176px;
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 10px 26px rgba(16, 21, 20, .12);
+    opacity: 0; pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+  .hs.show .hs-card { opacity: 0; pointer-events: none; transition: opacity 150ms ease; }
+  .hs.show.open .hs-card { opacity: 1; pointer-events: auto; transition: opacity 180ms ease; }
+}
+
 /* Tracking box & telemetry readout */
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud-box { position: absolute; border: 1px solid var(--mint); opacity: 0; }
@@ -514,7 +590,7 @@ footer {
   .story-wrap { height: 100svh; }
   .stage { position: relative; }
   .reveal { transition: none; }
-  .dock, .dock *, .dock-pop, .dock-pop *, .dock-pulse.go, .sc-line i { animation: none !important; transition: none !important; }
+  .dock, .dock *, .dock-pop, .dock-pop *, .dock-pulse.go, .sc-line i, .hs, .hs *, .hs-line path { animation: none !important; transition: none !important; }
   .hero-words .hw > i { transform: none !important; opacity: 1 !important; transition: none !important; }
   .sc-line i { transform: scaleY(1) !important; opacity: .7 !important; }
   .tire-wheel, .tire-streaks span { animation: none; }

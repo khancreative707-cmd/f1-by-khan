@@ -12,6 +12,18 @@ import {
 } from './shaders.js';
 import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTextures, placeCar, disposeModel } from './rig.js';
 
+/* First-visit entrance sequence timing table (ms / rad) — retune every beat here */
+const ENTRANCE = {
+  dropDelayMs: 60,     // brief hold on poster hairline
+  wireDropMs: 420,     // two wires drop in from above (300..500 ms)
+  swayAmpRad: 0.036,   // ~2.06 deg damped sway
+  swaySettleMs: 1200,  // settles in ~1.2 s with the same spring
+  boxDrawMs: 480,      // tracking box draws on
+  heroRevealMs: 640,   // hero display line mask-up reveal
+  dockDelayMs: 1120,   // dock arrives last (dockIn)
+  hintDelayMs: 2050    // hint line arrives after dock
+};
+
 (async function () {
   document.documentElement.classList.add('js');
   const ioReveal = ('IntersectionObserver' in window) ? new IntersectionObserver((es) => {
@@ -21,6 +33,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
 
   const storyWrap = document.getElementById('storyWrap');
   const stage = document.getElementById('stage');
+  const loadHairline = document.getElementById('loadHairline');
   const canvas = document.getElementById('gl');
   const fallbackEl = document.getElementById('fallback');
   const detailChip = document.getElementById('detailChip');
@@ -899,7 +912,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     const v = VIEW_PRESETS[name]; if (!v) return;
     const vIdx = DOCK_VIEWS.findIndex((d) => d.id === name);
     activeView = name; vel = 0;
-    if (dropActive) { dropActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
+    if (dropActive || entActive) { dropActive = false; entActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
     if (vIdx >= 0) { viewsSeg.setActive(vIdx, true); setNeedle(DOCK_VIEWS[vIdx].roll); }
     if (skipIdleMark) {
       targetOffset = offset = v.angle - baseLoopAng;
@@ -927,14 +940,35 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
   }
   ['pointermove', 'pointerdown', 'keydown', 'touchstart', 'focusin'].forEach((ev) => document.addEventListener(ev, wakeDock, { passive: true }));
 
-  // First-visit-only hint line (fades after 7 s, never shown on repeat visits)
+  // First-visit entrance gate (sessionStorage, skipped on repeat loads in same session, ?t=, ?view=, ?angle=, or reduced motion)
+  let playEntrance = false;
   try {
-    if (!localStorage.getItem('f1bk_hint_seen') && hintEl) {
-      hintEl.classList.remove('gone');
-      localStorage.setItem('f1bk_hint_seen', '1');
-      setTimeout(() => hintEl.classList.add('gone'), 7000);
-    }
-  } catch (_) {}
+    const alreadySeen = sessionStorage.getItem('f1bk_ent_done') === '1';
+    playEntrance = !alreadySeen && !reduce && fixedT === null && !params.has('view') && !params.has('angle') && !params.has('drop');
+  } catch (_) {
+    playEntrance = !reduce && fixedT === null && !params.has('view') && !params.has('angle');
+  }
+  let entActive = false, entStartMs = -1, entBoxFired = false, entHeroFired = false;
+  const setLoadHair = (p) => { if (loadHairline) loadHairline.style.setProperty('--lp', String(clamp(p, 0.05, 1))); };
+  const hideLoadHair = () => { if (loadHairline) { setLoadHair(1); loadHairline.classList.add('done'); } };
+  if (fixedT !== null || reduce) hideLoadHair();
+
+  // First-visit-only hint line (gated so Task 3 entrance triggers it after dock lands)
+  function showHintIfFirstVisit() {
+    try {
+      if (!localStorage.getItem('f1bk_hint_seen') && hintEl) {
+        hintEl.classList.remove('gone');
+        localStorage.setItem('f1bk_hint_seen', '1');
+        setTimeout(() => hintEl.classList.add('gone'), 7000);
+      }
+    } catch (_) {}
+  }
+  if (!playEntrance) {
+    dockEl.classList.add('skip-in');
+    showHintIfFirstVisit();
+  } else {
+    document.documentElement.style.setProperty('--dock-in-delay', ENTRANCE.dockDelayMs + 'ms');
+  }
 
   // Init measurement, font-load re-measure, and resize re-measure
   setNeedle(DOCK_VIEWS[0].roll);
@@ -962,7 +996,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     ptrInside = true; ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
     ptrEnergy = 0;
     dismissScrollCue();
-    if (dropActive) { dropActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
+    if (dropActive || entActive) { dropActive = false; entActive = false; dropY = 0; dropYaw = 0; chromeShown = true; stage.classList.remove('dropping'); }
     stage.classList.add('dragging'); try { stage.setPointerCapture(e.pointerId); } catch (_) {}
     markInteract();
   });
@@ -1234,6 +1268,24 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     }
 
     stepDrop(dt);
+    // First-visit entrance choreography on proxy (wires drop + ~2 deg damped sway, never replayed by full-model swap)
+    if (entActive) {
+      const em = now - entStartMs;
+      const wireP = clamp((em - ENTRANCE.dropDelayMs) / ENTRANCE.wireDropMs, 0, 1);
+      const wireSpring = wireP <= 0 ? 0 : (wireP >= 1 ? 1 : springEval(SPRING_W0, SPRING_Z, wireP * SPRING_SEC));
+      dropY = computeDropStart() * (1 - wireSpring);
+      const swayT = Math.max(0, em - ENTRANCE.dropDelayMs) / ENTRANCE.swaySettleMs;
+      if (swayT < 1) {
+        pendX = ENTRANCE.swayAmpRad * Math.exp(-3.4 * swayT) * Math.sin(swayT * PI * 2.2);
+      } else {
+        pendX = 0;
+      }
+      if (!entBoxFired && em >= ENTRANCE.boxDrawMs) { entBoxFired = true; fireDockPulse(); }
+      if (!entHeroFired && em >= ENTRANCE.heroRevealMs) { entHeroFired = true; revealHero(false); }
+      if (em >= Math.max(ENTRANCE.wireDropMs + ENTRANCE.dropDelayMs, ENTRANCE.swaySettleMs, ENTRANCE.heroRevealMs)) {
+        entActive = false; dropY = 0; pendX = 0;
+      }
+    }
     scrollProgress = getScrollProgress();
     const scrollingActive = !reduce && fixedT === null && scrollProgress > 0.004;
     const targetScrollBlend = scrollingActive ? 1 : 0;
@@ -1337,7 +1389,7 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     else if (msEma < 20 && scale < 1.0) { fastFrames++; slowFrames = 0; if (fastFrames > 60) { scale = Math.min(1.0, scale + 0.06); fastFrames = 0; resize(); } }
     else { slowFrames = 0; fastFrames = 0; }
 
-    const keepGoing = fixedT === null || dragging || dropActive || scrollingActive || camTween !== null || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
+    const keepGoing = fixedT === null || dragging || dropActive || entActive || scrollingActive || camTween !== null || loupeMix > 0.004 || swapGlitch > 0 || moodFrom !== null || finishFrom !== null || introPulse >= 0 || Math.abs(offset) > 0.001 || Math.abs(targetOffset) > 0.001 || Math.abs(camD - targetCamD) > 0.005 || ptrEnergy > 0.004 || fluidWakeFrames > 0 || Math.abs(vel) > 0.0001;
     if (keepGoing) requestAnimationFrame(frame); else frameRunning = false;
   }
 
@@ -1400,7 +1452,11 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
   applyMood(currentMood, true);
   try {
     const startUrl = overrideFile || MANIFEST.proxy;
-    const proxyRoot = await loadGLB(startUrl);
+    setLoadHair(0.18);
+    const proxyRoot = await loadGLB(startUrl, (loaded, total) => {
+      if (total > 0) setLoadHair(0.18 + 0.78 * (loaded / total));
+    });
+    hideLoadHair();
     const info = placeCar(proxyRoot, rig, samples, renderer, CFG, isLowEnd, null);
     currentModelRoot = proxyRoot;
     savedPlacement = info.placement;
@@ -1425,11 +1481,19 @@ import { MOODS, createEnvManager, createWireRig, createShadowRig, createWeaveTex
     renderAt(fixedT !== null ? fixedT : 0.5, false, fixedT !== null ? 1 : 0, true, null);
     await new Promise((res) => requestAnimationFrame(res));
     stage.classList.add('webgl-on');
-    revealHero(fixedT !== null || reduce);
     proxyReady = true; window.__ready = true;
-    if (fixedT === null && !params.has('view') && !params.has('angle')) {
+    if (playEntrance) {
+      try { sessionStorage.setItem('f1bk_ent_done', '1'); } catch (_) {}
+      entActive = true; entStartMs = performance.now(); dropY = computeDropStart();
+      wireCtrl.setCeilHeight(L / 2 + dropY + 1.5);
       loopT = 0.5;
-      triggerIntroPulse();
+      setTimeout(showHintIfFirstVisit, ENTRANCE.hintDelayMs);
+    } else {
+      revealHero(fixedT !== null || reduce);
+      if (fixedT === null && !params.has('view') && !params.has('angle')) {
+        loopT = 0.5;
+        triggerIntroPulse();
+      }
     }
 
     // Schedule idle background stream for full 4K (or 2K mobile) model

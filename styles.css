@@ -109,6 +109,18 @@ body {
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .28s ease; }
 .stage.webgl-on canvas { opacity: 1; }
 
+/* Thin mint top progress hairline during stage-1 proxy load (no spinner, no percentage) */
+.load-hairline {
+  position: absolute; left: 0; right: 0; top: 0; height: 2px; z-index: 6; pointer-events: none;
+  opacity: 1; transition: opacity 380ms ease;
+}
+.load-hairline i {
+  display: block; height: 100%; width: 100%; background: var(--mint);
+  transform-origin: left; transform: scaleX(var(--lp, 0.08));
+  transition: transform 220ms cubic-bezier(.2, .8, .2, 1);
+}
+.load-hairline.done { opacity: 0; }
+
 /* Inline 2x hero poster (AVIF + WebP) — visible immediately at frame 0, zero CLS */
 .poster {
   position: absolute; inset: 0; display: block; width: 100%; height: 100%;
@@ -277,8 +289,9 @@ body {
 }
 .dock {
   position: relative;
-  animation: dockIn 900ms var(--dock-ease) 500ms both;
+  animation: dockIn 900ms var(--dock-ease) var(--dock-in-delay, 500ms) both;
 }
+.dock.skip-in { animation: none !important; }
 .dock[data-tone="paper"], .dock-pop[data-tone="paper"] {
   --bg: #fff; --edge: var(--dock-rule);
   --tx: var(--dock-ink-soft); --tx-hi: var(--dock-ink);

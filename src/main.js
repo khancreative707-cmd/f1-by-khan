@@ -1228,7 +1228,7 @@ const ENTRANCE = {
 
   // Double-click empty stage resets view
   stage.addEventListener('dblclick', (e) => {
-    if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) return;
+    if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta, .aura-chip, .hs')) return;
     goView('reset');
   });
 
@@ -1238,7 +1238,7 @@ const ENTRANCE = {
   });
   stage.addEventListener('pointerleave', () => { ptrHasPos = false; });
   stage.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) return;
+    if (e.target.closest('.dock-wrap, .finish-bar, .beat-cta, .aura-chip, .hs')) return;
     camTween = null;
     const pt = stageUv(e); dragging = true; lastX = e.clientX; lastY = e.clientY; vel = 0;
     ptrHasPos = true; ptrUvX = ptrPrevUvX = pt.u; ptrUvY = ptrPrevUvY = pt.v; ptrX = pt.x; ptrY = pt.y;
@@ -1263,7 +1263,7 @@ const ENTRANCE = {
         pendXVel += clamp(du * 0.45, -0.035, 0.035); pendZVel += clamp(-dv * 0.16, -0.012, 0.012);
       }
     }
-    if (!e.target.closest('.dock-wrap, .finish-bar, .beat-cta')) markInteract();
+    if (!e.target.closest('.dock-wrap, .finish-bar, .beat-cta, .aura-chip, .hs')) markInteract();
     if (dragging) {
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
